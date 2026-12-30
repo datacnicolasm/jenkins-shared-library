@@ -1,31 +1,8 @@
 @Library('databricks-shared-library@main') _
 
-databricksPipeline(
-    agent: 'databricks',
-    bundleDir: '.',
-    testCommand: 'python3 -m pytest -q',
-    validationTarget: 'dev',
-    environments: [
-        [
-            target       : 'dev',
-            branches     : ['develop', 'main'],
-            host         : 'https://adb-1111111111111111.1.azuredatabricks.net',
-            credentialsId: 'databricks-sp-dev',
-            tenantId     : '00000000-0000-0000-0000-000000000000',
-            vars         : [catalog: 'dev_catalog'],
-            runJobs      : ['smoke_test'],
-        ],
-        [
-            target          : 'prod',
-            branches        : ['main'],
-            host            : 'https://adb-2222222222222222.2.azuredatabricks.net',
-            credentialsId   : 'databricks-sp-prod',
-            tenantId        : '00000000-0000-0000-0000-000000000000',
-            vars            : [catalog: 'prod_catalog'],
-            approval        : true,
-            approvers       : 'release-managers',
-            failOnActiveRuns: true,
-            runJobs         : [[key: 'smoke_test', params: [mode: 'quick']]],
-        ],
-    ]
+// Environments, branches and approvals come from resources/databricks.json.
+databricks.pipeline(
+    agent      : 'databricks',
+    bundleDir  : '.',
+    testCommand: 'python3 -m pytest -q'
 )

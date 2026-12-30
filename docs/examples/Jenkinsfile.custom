@@ -1,45 +1,25 @@
 @Library('databricks-shared-library@main') _
 
-def auth = [
-    host         : 'https://adb-1111111111111111.1.azuredatabricks.net',
-    credentialsId: 'databricks-sp-dev',
-    tenantId     : '00000000-0000-0000-0000-000000000000',
-]
-
 pipeline {
     agent { label 'databricks' }
     stages {
-        stage('Check CLI') {
-            steps {
-                script {
-                    echo "Databricks CLI ${databricks.version()}"
-                }
-            }
-        }
         stage('Deploy') {
             steps {
                 script {
-                    azureAuth(auth) {
-                        echo "Deploying as ${databricks.currentUser().userName}"
-                        databricksBundle.validate(target: 'dev', strict: true)
-                        databricksBundle.deploy(target: 'dev')
-                        databricksBundle.runJob(target: 'dev', key: 'smoke_test')
-                    }
+                    databricks.validate('dev')
+                    databricks.plan('dev')
+                    databricks.deploy('dev')
+                    databricks.runBundleJob('dev', 'example_smoke_test', [mode: 'quick'])
                 }
             }
         }
         stage('Sync and run') {
             steps {
                 script {
-                    azureAuth(auth) {
-                        databricksWorkspace.syncRepo(
-                            url   : 'https://github.com/my-org/notebooks.git',
-                            path  : '/Workspace/deployments/notebooks',
-                            branch: 'main'
-                        )
-                        def run = databricksJob.runNow(name: 'nightly-refresh', timeoutMinutes: 30)
-                        echo "Run finished: ${run.run_page_url}"
-                    }
+                    databricks.syncRepo('dev', 'https://github.com/my-org/notebooks.git',
+                                        '/Workspace/deployments/notebooks', 'main')
+                    def run = databricks.runJob('dev', 123456789)
+                    echo "Run finished: ${run.run_page_url}"
                 }
             }
         }

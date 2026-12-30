@@ -1,55 +1,71 @@
-# Arquitectura, seguridad y desarrollo
+# Arquitectura y seguridad
 
-## Una librería, varios módulos
+## Responsabilidades
 
-El repositorio es una única librería compartida de Jenkins. Cada área funcional es un archivo de `vars/`, de modo que los equipos cargan una sola dependencia y versionan todo junto.
+| Carpeta | Qué contiene | Regla |
+| --- | --- | --- |
+| `src/org/company/` | Clases genéricas | Nada específico de Databricks. |
+| `vars/` | Lo que se llama desde un `Jenkinsfile` | Toda la lógica de Databricks está en `databricks.groovy`. |
+| `resources/` | Configuración en JSON | Solo datos. Nunca secretos. |
 
-## Capas
+## Clases genéricas
 
-- **`vars/`**: puntos de entrada. Solo delegan en una clase de `src/`.
-- **`src/org/company/`**: validación, construcción de comandos y orquestación. Las clases reciben el script del pipeline (`steps`) para invocar pasos de Jenkins.
-- **`resources/org/company/databricks-cli.sh`**: preámbulo común de cada llamada a la CLI. Comprueba que la CLI y las credenciales existen y distingue una ruta inexistente de otros errores.
+- **`AzureAuth`** lee `azure.json`, expone el service principal con `withCredentials` y pide tokens OAuth a Microsoft Entra ID.
+- **`KeyVault`** usa `AzureAuth` para obtener un token y lee secretos mediante la API REST de Key Vault.
+- **`Config`** carga los archivos de `resources/` y valida valores.
+- **`Shell`** ejecuta comandos sin traza y entrecomilla los argumentos.
 
-## Compatibilidad con CPS
+`AzureAuth` y `KeyVault` no tienen un archivo propio en `vars/`. Cada operación de Databricks se autentica sola, así que quien escribe un `Jenkinsfile` no tiene que manejar credenciales. Si añades otra tecnología, por ejemplo `vars/storage.groovy`, reutiliza las mismas clases:
 
-Jenkins transforma el código Groovy para poder pausar y reanudar pipelines.
+```groovy
+import org.company.KeyVault
+import org.company.Shell
 
-- Todas las clases implementan `Serializable`.
-- Los métodos que invocan pasos de Jenkins usan bucles `for` y evitan argumentos por defecto.
-- La lógica pura (validación, construcción de argumentos, JSON) vive en métodos estáticos `@NonCPS`, que nunca llaman a pasos de Jenkins.
-- El JSON se lee con `JsonSlurperClassic`, que produce colecciones serializables.
-- La plantilla usa un pipeline *scripted* para que toda la lógica quede en `src/`.
+def listFiles() {
+    new KeyVault(this).withSecrets('kv-example-dev', [API_KEY: 'storage-api-key']) {
+        Shell.run(this, 'my-tool list')   // my-tool recibe $API_KEY
+    }
+}
+```
+
+## Recorrido de `databricks.deploy('dev')`
+
+1. `deploy` llama a `bundle`, que arma el comando con `bundleArgs`.
+2. `connect` busca `dev` en `databricks.json`.
+3. `KeyVault.withSecrets` crea una carpeta temporal privada en el agente.
+4. `AzureAuth.saveToken` pide un token para Key Vault.
+5. `KeyVault` descarga `databricks-client-id` y `databricks-client-secret`.
+6. `Shell.run` exporta esos valores como `ARM_CLIENT_ID` y `ARM_CLIENT_SECRET` y ejecuta la CLI.
+7. Al terminar, incluso si hay un error, se borra la carpeta temporal.
+
+## Dos identidades
+
+| Identidad | Dónde vive | Para qué sirve |
+| --- | --- | --- |
+| Service principal de Jenkins | Credencial de Jenkins | Leer los Key Vault. |
+| Service principal de cada ambiente | Secretos en su Key Vault | Operar en el workspace de Databricks. |
 
 ## Seguridad
 
-- Los secretos solo existen como credenciales de Jenkins. `withCredentials` los expone como `ARM_CLIENT_ID`, `ARM_CLIENT_SECRET` y `ARM_TENANT_ID` únicamente dentro del bloque, y el código Groovy nunca lee su valor.
-- `DATABRICKS_AUTH_TYPE=azure-client-secret` impide que la CLI use otras credenciales presentes en el agente.
-- Solo se aceptan hosts de Azure Databricks, para que los tokens no se envíen a otros servidores.
-- Los scripts empiezan con `#!/bin/sh` y `set +x`, así que Jenkins no imprime la traza de la shell.
-- Cada argumento se entrecomilla para evitar inyección de comandos. `testCommand` es la excepción: se ejecuta tal cual.
-- Las operaciones destructivas (`destroy`, `delete`) exigen `confirm: true`.
-- Las pruebas y las aprobaciones se ejecutan fuera del bloque de credenciales.
+- Los secretos nunca se guardan en variables de Groovy. Viajan por la entrada estándar de `curl` y se guardan en una carpeta temporal accesible solo para el usuario del agente.
+- Los scripts empiezan con `#!/bin/sh` y `set +x`, así que Jenkins no imprime la traza.
+- El token de Azure solo se envía a `*.vault.azure.net`, y las credenciales de Databricks solo a `*.azuredatabricks.net`.
+- `DATABRICKS_AUTH_TYPE=azure-client-secret` impide que la CLI use otras credenciales del agente.
+- Los argumentos se entrecomillan para evitar inyección de comandos.
+- Las pruebas del proyecto y la aprobación manual ocurren fuera del bloque autenticado.
 
-Ten en cuenta estas limitaciones:
+Limitaciones que conviene conocer:
 
-- Los comandos y sus argumentos aparecen en el log. No pongas secretos en `vars` ni en `params`.
-- Cualquier comando dentro de `azureAuth { }` puede leer las credenciales. Lo mismo ocurre con los scripts de construcción de artefactos de un bundle.
-- La validación de pull requests usa las credenciales de `validationTarget`. Elige un entorno de bajo privilegio y no construyas pull requests de forks no confiables.
-- Las reglas de ramas y aprobación están en el `Jenkinsfile`. Para que sean obligatorias, protege las ramas y limita quién accede a las credenciales de producción.
+- Jenkins no enmascara en el log los secretos leídos de Key Vault. No los imprimas.
+- Los secretos solo están disponibles en comandos ejecutados con `Shell.run` o `Shell.output`.
+- Los comandos de la CLI y sus argumentos aparecen en el log. No pongas secretos en `vars` ni en `params`.
+- `testCommand` se ejecuta tal cual en la shell.
+- El service principal de Jenkins puede leer todos los Key Vault configurados, y cualquier `Jenkinsfile` puede llamar a `databricks.deploy('prod')`. La aprobación solo se aplica dentro de `databricks.pipeline()`. En un entorno real, separa las credenciales de producción y restringe quién puede usarlas.
+
+## Compatibilidad con CPS
+
+Jenkins transforma el código Groovy para poder pausar pipelines. Por eso las clases implementan `Serializable`, los métodos que llaman a pasos de Jenkins usan bucles `for` y la lógica pura lleva `@NonCPS`. Usa solo sintaxis de Groovy 2.4.
 
 ## Desarrollo
 
-Las pruebas usan Spock y JenkinsPipelineUnit sobre Groovy 2.4, la versión que usa Jenkins. `CpsSpec` además compila la librería con la transformación CPS real y serializa el estado en cada llamada a `sh`.
-
-```bash
-./gradlew test
-```
-
-Para añadir una operación:
-
-1. Implementa la lógica en una clase de `src/org/company/`.
-2. Valida las opciones con `Options` y ejecuta la CLI mediante `DatabricksCli`.
-3. Expón un método de una línea en `vars/`. Evita nombres de pasos de Jenkins como `run`, `sh` o `withCredentials` en los métodos internos.
-4. Añade pruebas en `test/org/company/` y actualiza la [referencia](referencia.md).
-
-No uses sintaxis posterior a Groovy 2.4, como lambdas (`->`), `var` o `!in`.
+`./gradlew test` ejecuta las pruebas. `AzureSpec` prueba la autenticación con un `curl` simulado, `DatabricksSpec` prueba `vars/databricks.groovy` y `CpsSpec` ejecuta el código con la transformación CPS de Jenkins.

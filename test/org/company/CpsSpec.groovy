@@ -15,18 +15,15 @@ class CpsSpec extends Specification {
 
     static final String HARNESS = '''
 import com.cloudbees.groovy.cps.Continuable
-import org.company.auth.AzureAuth
-import org.company.core.DatabricksCli
-import org.company.databricks.*
-import org.company.pipeline.DatabricksPipeline
 
 class FakeSteps implements Serializable {
-    Map env = [:]
+    Map env = [BRANCH_NAME: 'main']
     Map scm = [:]
     List<String> log = []
-    def libraryResource(String p) { '#!/bin/sh' }
+    def libraryResource(String p) { new File('resources', p).text }
+    def sh(String s) { log << s }
     def sh(Map m) {
-        String cmd = m.script.trim().readLines().last()
+        String cmd = m.script
         log << cmd
         return Continuable.suspend(cmd)
     }
@@ -40,24 +37,25 @@ class FakeSteps implements Serializable {
     def stage(String s, Closure c) { c() }
     def timeout(Map m, Closure c) { c() }
     def input(Map m) { log << 'input' }
-    def checkout(Object s) { [GIT_BRANCH: 'origin/main'] }
+    def checkout(Object s) { [:] }
     def deleteDir() { log << 'deleteDir' }
-}
 
-def s = new FakeSteps()
-def auth = [host: 'https://adb-1.2.azuredatabricks.net', credentialsId: 'sp', tenantId: 't']
-new DatabricksPipeline(s).start([bundleDir: 'b', testCommand: 'make test',
-    environments: [auth + [target: 'prod', branches: ['main'], runJobs: ['a', [key: 'b', params: [x: 1]]]]]])
-new DatabricksPipeline(s).start([environments: [auth + [target: 'dev']]])
-def r = new AzureAuth(s).authenticate(auth) {
-    new Bundle(s).summary([target: 'dev', dir: 'b'])
-    new Jobs(s).runNow([name: 'nightly'])
-    new Workspace(s).importDir([source: 'a', target: '/Shared/a'])
-    new Workspace(s).syncRepo([url: 'https://github.com/a/b', path: '/Repos/new', branch: 'main'])
-    new Workspace(s).syncRepo([url: 'https://github.com/a/b', path: '/Repos/old', branch: 'main'])
-    new DatabricksCli(s).raw(['clusters', 'list'], true)
+    def drive() {
+// DRIVER
+    }
+// METHODS
 }
-return [result: r, log: s.log]
+return new FakeSteps().drive()
+'''
+
+    static final String DRIVER = '''
+pipeline(testCommand: 'make test')
+runBundleJob('dev', 'etl', [a: 1])
+runJob('dev', 1)
+importDir('dev', 'nb', '/Workspace/app')
+syncRepo('dev', 'https://github.com/a/b', '/Repos/new', 'main')
+def r = syncRepo('dev', 'https://github.com/a/b', '/Repos/old', 'main')
+return [result: r.id, log: log]
 '''
 
     def "library code survives CPS transformation and serialization"() {
@@ -71,7 +69,14 @@ return [result: r, log: s.log]
         def parent = new URLClassLoader(jars, ClassLoader.systemClassLoader.parent)
         def loader = new GroovyClassLoader(parent, config)
         def outcomeClass = parent.loadClass(Outcome.name)
-        def c = parent.loadClass(Continuable.name).newInstance(loader.parseClass(HARNESS).newInstance())
+        // The methods of vars/databricks.groovy are compiled into FakeSteps,
+        // which stands in for the Jenkins pipeline script.
+        List lines = new File('vars/databricks.groovy').readLines()
+        String imports = lines.findAll { it.startsWith('import ') }.join('\n')
+        String methods = lines.findAll { !it.startsWith('import ') }.join('\n')
+        String harness = HARNESS.replace('// METHODS', methods).replace('// DRIVER', DRIVER)
+        def script = loader.parseClass(imports + '\n' + harness)
+        def c = parent.loadClass(Continuable.name).newInstance(script.newInstance())
         def outcome = outcomeClass.newInstance(null, null)
         int suspensions = 0
 
@@ -87,10 +92,10 @@ return [result: r, log: s.log]
 
         then:
         suspensions > 10
-        result.result == 'ok'
+        result.result == 6
         result.log.contains('input')
-        result.log.contains('cli repos update 5 --branch main')
-        result.log.contains('cli repos update 6 --branch main')
+        result.log.any { it.contains('repos update 5 --branch main') }
+        result.log.any { it.contains('repos update 6 --branch main') }
     }
 
     def "every library class is serializable"() {
@@ -107,20 +112,19 @@ return [result: r, log: s.log]
                     .replace('.groovy', '').replace(File.separator, '.'))
             }
         }
-        assert classes.size() >= 10
+        assert classes.size() == 4
         return classes
     }
 
     private static String respond(String cmd) {
-        if (cmd.contains('version')) return '{"Major":1,"Version":"1.34.0"}'
-        if (cmd.contains('jobs list')) return '[{"job_id":1}]'
+        if (cmd.contains('mktemp -d')) return '/tmp/fake'
+        if (cmd.contains('databricks version')) return '{"Major":1}'
         if (cmd.contains('run-now')) return '{"run_id":2,"state":{"result_state":"SUCCESS"}}'
         if (cmd.contains('get-status /Repos/new')) return ''
         if (cmd.contains('get-status')) return '{"object_id":6}'
         if (cmd.contains('repos create')) return '{"id":5}'
-        if (cmd.contains('repos get')) return '{"url":"https://github.com/a/b"}'
-        if (cmd.contains('clusters')) return 'ok\n'
-        return '{}'
+        if (cmd.contains('repos get')) return '{"id":6,"url":"https://github.com/a/b"}'
+        return ''
     }
 
     private static Object roundTrip(Object o, ClassLoader loader) {

@@ -5,21 +5,16 @@ import com.lesfurets.jenkins.unit.global.lib.LibraryConfiguration
 import com.lesfurets.jenkins.unit.global.lib.ProjectSource
 import spock.lang.Specification
 
-/** Base spec that loads this repository as an implicit shared library. */
+/** Loads this repository as a shared library with mocked Jenkins steps. */
 abstract class PipelineSpec extends Specification {
 
-    static final Map AUTH = [host: 'https://adb-123.4.azuredatabricks.net', credentialsId: 'sp-dev', tenantId: 'tenant-1']
-
     BasePipelineTest jenkins
-    /** CLI invocations, without the preamble. */
-    List<String> commands = []
-    /** Ordered trace of relevant steps. */
-    List<String> trace = []
-    List<Map> bindings = []
+    List<String> commands = []   // Databricks CLI calls
+    List<String> trace = []      // Ordered events
     List<String> envVars = []
     List<Map> inputs = []
-    /** Prefix of a command mapped to its stdout. */
     Map<String, String> outputs = ['version': '{"Major":1,"Version":"1.34.0"}']
+    Map<String, String> resources = [:]
 
     def setup() {
         jenkins = new BasePipelineTest() {}
@@ -29,43 +24,49 @@ abstract class PipelineSpec extends Specification {
             .name('shared').defaultVersion('main').allowOverride(true).implicit(true)
             .targetPath('build/libs-under-test').retriever(ProjectSource.projectSource('.')).build())
 
-        h.registerAllowedMethod('libraryResource', [String]) { String p -> new File('resources', p).text }
-        h.registerAllowedMethod('sh', [Map]) { Map m ->
-            String cmd = m.script.toString().trim().readLines().last()
-            commands << cmd
-            trace << cmd
-            String key = outputs.keySet().find { cmd.replaceFirst(/^cli(_offline|_lookup)? /, '').startsWith(it) }
-            return m.returnStdout ? (key ? outputs[key] : '') : null
-        }
+        h.registerAllowedMethod('libraryResource', [String]) { String p -> resources[p] ?: new File('resources', p).text }
+        h.registerAllowedMethod('sh', [Map]) { Map m -> this.fakeSh(m) }
+        h.registerAllowedMethod('sh', [String]) { String s -> trace << s; null }
         h.registerAllowedMethod('echo', [String]) { String s -> }
         h.registerAllowedMethod('error', [String]) { String s -> throw new IllegalStateException(s) }
-        ['usernamePassword', 'string', 'azureServicePrincipal'].each { type ->
-            h.registerAllowedMethod(type, [Map]) { Map m -> [type: type] + m }
-        }
-        h.registerAllowedMethod('withCredentials', [List, Closure]) { List b, Closure c ->
-            bindings.addAll(b)
+        h.registerAllowedMethod('usernamePassword', [Map]) { Map m -> m }
+        h.registerAllowedMethod('withCredentials', [List, Closure]) { List b, Closure c -> c() }
+        h.registerAllowedMethod('withEnv', [List, Closure]) { List e, Closure c ->
+            envVars.addAll(e)
+            if (!e[0].startsWith('DATABRICKS_HOST')) return c()
             trace << 'auth+'
             try { return c() } finally { trace << 'auth-' }
         }
-        h.registerAllowedMethod('withEnv', [List, Closure]) { List e, Closure c -> envVars.addAll(e); c() }
         h.registerAllowedMethod('dir', [String, Closure]) { String d, Closure c -> trace << "dir ${d}".toString(); c() }
         h.registerAllowedMethod('node', [String, Closure]) { String n, Closure c -> trace << "node ${n}".toString(); c() }
         h.registerAllowedMethod('stage', [String, Closure]) { String s, Closure c -> trace << "stage ${s}".toString(); c() }
         h.registerAllowedMethod('timeout', [Map, Closure]) { Map m, Closure c -> c() }
         h.registerAllowedMethod('input', [Map]) { Map m -> inputs << m; trace << 'input'; null }
-        h.registerAllowedMethod('checkout', [Object]) { Object s -> trace << 'checkout' }
+        h.registerAllowedMethod('checkout', [Object]) { Object s -> null }
         h.registerAllowedMethod('deleteDir', []) { trace << 'deleteDir' }
         jenkins.binding.setVariable('scm', [scm: true])
     }
 
-    /** Runs a snippet as a Jenkinsfile and returns its result. */
+    def fakeSh(Map m) {
+        String script = m.script
+        if (script.endsWith('mktemp -d\n')) return '/tmp/fake'
+        def vault = script =~ /https:\/\/([a-z0-9-]+)\.vault\.azure\.net/
+        if (vault.find()) trace << "vault ${vault.group(1)}".toString()
+        def match = script =~ ~'databricks (.*?)( 2>.*)?\n'
+        if (!match.find()) return null
+        String cmd = match.group(1)
+        commands << cmd
+        trace << cmd
+        String key = outputs.keySet().find { cmd.startsWith(it) }
+        return m.returnStdout ? (key ? outputs[key] : '') : null
+    }
+
     def run(String code) {
-        jenkins.binding.setVariable('auth', new LinkedHashMap(AUTH))
         jenkins.runScript(jenkins.loadInlineScript("result = { ${code} }()"))
         return jenkins.binding.getVariable('result')
     }
 
     List<String> getStages() {
-        return trace.findAll { it.startsWith('stage ') }*.substring(6)
+        trace.findAll { it.startsWith('stage ') }*.substring(6)
     }
 }

@@ -1,97 +1,80 @@
 # jenkins-shared-library
 
-Librería compartida de Jenkins, escrita en Groovy, para integración y despliegue continuos (CI/CD) en **Azure Databricks**.
+Librería compartida de Jenkins, escrita en Groovy, para CI/CD en **Azure Databricks**.
 
-Un solo repositorio reúne varios módulos que cubren la autenticación con un service principal de Microsoft Entra ID, los bundles de Databricks, la ejecución de jobs, el manejo del workspace y las carpetas Git, y una plantilla de pipeline lista para usar.
+La idea central es separar tres cosas:
 
-## Módulos
+- **`src/org/company/`**: código genérico que sirve para cualquier tecnología (autenticación en Azure y Azure Key Vault).
+- **`vars/databricks.groovy`**: toda la lógica de Databricks, en un único archivo.
+- **`resources/`**: la configuración en JSON, con los ambientes `dev`, `qa` y `prod`.
 
-| Módulo | Para qué sirve |
-| --- | --- |
-| `databricks` | Comprobar la versión de la CLI, consultar la identidad activa y ejecutar comandos arbitrarios. |
-| `azureAuth` | Autenticar un bloque de código con un service principal guardado en Jenkins. |
-| `databricksBundle` | Validar, planificar, desplegar, ejecutar y destruir bundles. |
-| `databricksJob` | Lanzar, consultar y cancelar ejecuciones de jobs existentes. |
-| `databricksWorkspace` | Gestionar archivos del workspace y sincronizar carpetas Git (antes Repos). |
-| `databricksPipeline` | Pipeline completo: pruebas, validación, plan, aprobación, despliegue y jobs. |
+## Estructura
 
-Databricks renombró *Databricks Asset Bundles* a *Declarative Automation Bundles*. Los comandos `databricks bundle` y el archivo `databricks.yml` siguen siendo los mismos.
+```text
+├── src/org/company/
+│   ├── AzureAuth.groovy     Autenticación con un service principal de Azure
+│   ├── KeyVault.groovy      Lectura de secretos de Azure Key Vault
+│   ├── Config.groovy        Carga de JSON y validación de valores
+│   └── Shell.groovy         Ejecución segura de comandos
+├── vars/
+│   └── databricks.groovy    Bundles, jobs, workspace y pipeline completo
+├── resources/
+│   ├── azure.json           Tenant y credencial de Jenkins
+│   └── databricks.json      Configuración de dev, qa y prod
+├── docs/                    Documentación y ejemplos de Jenkinsfile
+└── test/org/company/        Pruebas unitarias
+```
+
+## Cómo funciona una llamada
+
+Cuando un `Jenkinsfile` ejecuta `databricks.deploy('dev')`:
+
+1. `databricks.groovy` lee la configuración de `dev` en `resources/databricks.json`.
+2. `AzureAuth` toma el service principal guardado en Jenkins y pide un token a Azure.
+3. `KeyVault` usa ese token para leer las credenciales de Databricks de `dev`.
+4. `databricks.groovy` ejecuta `databricks bundle deploy --target dev`.
+5. `KeyVault` borra los secretos temporales.
 
 ## Inicio rápido
 
-1. Prepara Jenkins, los agentes y las credenciales siguiendo la [guía de configuración](docs/configuracion-jenkins.md).
-2. Añade un `Jenkinsfile` a la raíz del repositorio de tu bundle:
+1. Reemplaza los valores de ejemplo de `resources/azure.json` y `resources/databricks.json`.
+2. Prepara Jenkins siguiendo la [guía de configuración](docs/configuracion-jenkins.md).
+3. Añade este `Jenkinsfile` al repositorio de tu bundle:
 
 ```groovy
 @Library('databricks-shared-library@main') _
 
-databricksPipeline(
-    environments: [
-        [
-            target       : 'dev',
-            branches     : ['main'],
-            host         : 'https://adb-1111111111111111.1.azuredatabricks.net',
-            credentialsId: 'databricks-sp-dev',
-            tenantId     : '00000000-0000-0000-0000-000000000000',
-            runJobs      : ['smoke_test'],
-        ],
-        [
-            target       : 'prod',
-            branches     : ['main'],
-            host         : 'https://adb-2222222222222222.2.azuredatabricks.net',
-            credentialsId: 'databricks-sp-prod',
-            tenantId     : '00000000-0000-0000-0000-000000000000',
-            approvers    : 'release-managers',
-        ],
-    ]
-)
+databricks.pipeline()
 ```
 
-En la rama `main` se despliega primero `dev` y después `prod`, previa aprobación manual. En el resto de ramas y en los pull requests solo se valida `dev`.
+Con la configuración de ejemplo, `develop` despliega en `dev` y `main` despliega en `dev`, `qa` y `prod`, con aprobación manual antes de `prod`. Las demás ramas y los pull requests solo validan.
 
-Si necesitas un flujo propio, usa los módulos por separado:
+También puedes llamar a cada operación por separado:
 
 ```groovy
 @Library('databricks-shared-library@main') _
 
-node('databricks') {
+node {
     checkout scm
-    azureAuth(host: 'https://adb-1111111111111111.1.azuredatabricks.net',
-              credentialsId: 'databricks-sp-dev',
-              tenantId: '00000000-0000-0000-0000-000000000000') {
-        databricksBundle.validate(target: 'dev')
-        databricksBundle.deploy(target: 'dev')
-    }
+    databricks.validate('dev')
+    databricks.deploy('dev')
+    databricks.runBundleJob('dev', 'example_smoke_test')
 }
 ```
 
 ## Documentación
 
+- [Arquitectura y seguridad](docs/arquitectura.md): empieza aquí para entender el diseño.
 - [Configuración de Jenkins, plugins y credenciales](docs/configuracion-jenkins.md)
-- [Referencia de los módulos](docs/referencia.md)
-- [Arquitectura, seguridad y desarrollo](docs/arquitectura.md)
-- Ejemplos: [plantilla de pipeline](docs/examples/Jenkinsfile) y [pipeline declarativo personalizado](docs/examples/Jenkinsfile.custom)
-
-## Estructura
-
-```text
-├── docs/                  Documentación y ejemplos de Jenkinsfile
-├── resources/org/company/ Script de shell para la CLI y Dockerfile de ejemplo
-├── src/org/company/       Lógica de la librería
-│   ├── auth/              Autenticación con service principal
-│   ├── core/              Ejecución de la CLI, validación, shell y JSON
-│   ├── databricks/        Bundles, jobs y workspace
-│   └── pipeline/          Plantilla de pipeline
-├── test/org/company/      Pruebas unitarias
-└── vars/                  Puntos de entrada disponibles en los Jenkinsfile
-```
+- [Referencia de métodos y configuración](docs/referencia.md)
+- Ejemplos: [pipeline completo](docs/examples/Jenkinsfile) y [pipeline personalizado](docs/examples/Jenkinsfile.custom)
 
 ## Pruebas
 
-Necesitas JDK 21 y una shell POSIX (`sh`). Gradle se descarga solo.
+Necesitas JDK 21, `sh` y `jq`. Si cambias los valores de `resources/`, actualiza también las pruebas que los comprueban.
 
 ```bash
 ./gradlew test
 ```
 
-El informe queda en `build/reports/tests/test/index.html`. Las pruebas no se conectan a Azure ni a Databricks.
+Las pruebas no se conectan a Azure ni a Databricks. El informe queda en `build/reports/tests/test/index.html`.
