@@ -1,5 +1,12 @@
 {
-  "tenantId": "00000000-0000-0000-0000-000000000000",
-  "credentialsId": "azure-service-principal",
-  "keyVault": "kv-example"
+  "accounts": {
+    "PORV-PRD": {
+      "tenantId": "00000000-0000-0000-0000-000000000000",
+      "credentialsId": "azure-porv-prd",
+      "subscriptionId": ""
+    }
+  },
+  "keyVaults": {
+    "DEVOPS": "kv-devops-example"
+  }
 }

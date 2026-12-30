@@ -1,77 +1,78 @@
 # Referencia
 
-## Métodos de `vars/databricks.groovy`
-
-Cada método recibe el ambiente (`'dev'`, `'qa'` o `'prod'`) y se autentica por sí mismo. Salvo `pipeline`, todos se usan dentro de un `node` o de un bloque `script { }`.
+## `vars/databricks.groovy`
 
 | Método | Qué hace |
 | --- | --- |
-| `databricks.pipeline(options)` | Ejecuta el pipeline completo. |
-| `databricks.validate(env)` | Valida el bundle. |
-| `databricks.plan(env)` | Muestra los cambios que haría el despliegue. |
-| `databricks.deploy(env)` | Despliega el bundle. |
-| `databricks.runBundleJob(env, jobKey, params)` | Ejecuta un job del bundle. `params` es opcional. |
-| `databricks.runJob(env, jobId, params)` | Ejecuta un job existente por ID y devuelve el resultado. `params` es opcional. |
-| `databricks.importDir(env, source, target)` | Sube una carpeta local al workspace y sobrescribe archivos. |
-| `databricks.syncRepo(env, url, path, branch)` | Crea o actualiza una carpeta Git y devuelve sus datos. |
+| `init()` | Prepara tokens, configuración y parámetros. |
+| `databricksOriginConnection()` | Escribe `.databrickscfg` con el ambiente de origen. |
+| `databricksDestinationConnection()` | Escribe `.databrickscfg` con el ambiente de destino. |
+| `configContainerConnection(host, token)` | Implementa las dos anteriores. |
+| `getScripts()` | Vacío. Se espera que deje los scripts en `Databricks/scripts`. |
 
-- `runJob` espera hasta 60 minutos y falla si el resultado no es `SUCCESS`. Si se agota el tiempo, el job sigue corriendo en Databricks.
-- `syncRepo` falla si la carpeta existe y apunta a otro repositorio. Para repositorios privados, configura antes una credencial Git en Databricks.
-- Los métodos de la sección *Internal helpers* son de uso interno.
+Selección de ambientes prevista por el código:
 
-Databricks llama ahora *Declarative Automation Bundles* a los antiguos *Databricks Asset Bundles*. Los comandos son los mismos.
+| Entrada | Token de origen | Configuración de origen | Destino |
+| --- | --- | --- | --- |
+| `develop` | `develop` | `develop` | `develop` |
+| `release` | `develop` | `release` | `release` |
+| `main` | `release` | `develop` | `main` |
+| `hotfix/*` o `fix-release/*` | según `env.environment` | `release` | según `env.environment` |
 
-### `databricks.pipeline`
+El token depende de `env.environment` y la configuración de origen de `env.branch`. Por eso pueden no coincidir.
 
-| Opción | Por defecto | Descripción |
-| --- | --- | --- |
-| `agent` | cualquiera | Etiqueta del agente. |
-| `bundleDir` | `.` | Carpeta del bundle. |
-| `testCommand` | — | Comando de pruebas, ejecutado sin credenciales. |
-| `approvers` | cualquiera | Usuarios o grupos, separados por comas, que pueden aprobar `prod`. |
-| `jobs` | ninguno | Lista de jobs del bundle que se ejecutan tras desplegar. |
+## Pasos globales genéricos
 
-Flujo:
+| Paso | Qué hace |
+| --- | --- |
+| `environment()` | Define `env.environment` y `env.branch` y devuelve el ambiente. |
+| `getValuesFromPR(key)` | Devuelve el valor de `key` en el cuerpo del pull request, o `''`. |
+| `log.info(msg)`, `log.warn(msg)` | Escriben en el log. |
+| `log.error(msg, abort = true)` | Detiene el build. Con `false` solo escribe el mensaje. |
 
-1. Descarga el código y comprueba la versión de la CLI.
-2. Ejecuta `testCommand`, si existe.
-3. Elige el ambiente según la rama: valida, muestra el plan, pide aprobación si es `prod`, despliega y ejecuta los `jobs`.
-4. Si la rama no corresponde a ningún ambiente, o es un pull request, solo valida `dev`.
-5. Limpia el workspace de Jenkins.
+En un pull request, el ambiente sale de `CHANGE_TARGET` y `env.branch` de `CHANGE_BRANCH`. En una rama normal ambos salen de `BRANCH_NAME`.
 
-El pipeline dura como máximo 120 minutos y cada aprobación espera hasta 60.
+`getValuesFromPR` acepta un parámetro por línea, como `CLAVE=valor` o `CLAVE: valor`. Ignora viñetas, comillas invertidas y negritas. El JSON debe ir en una sola línea.
+
+## Clases
+
+| Clase | Métodos |
+| --- | --- |
+| `org.porvenir.azure.AzureService(pipeline, account)` | `login()`, `getKeyVaultSecret(alias, name)`, `logout()` |
+| `org.porvenir.pipelineUtility()` | `WithSecretEnv([[var: 'X', password: 'y']]) { }` |
+| `org.porvenir.Environment` | `init(pipeline)`, `resolve(environments, branch)` |
+| `org.porvenir.PullRequestValues` | `get(pipeline, key)`, `find(body, key)` |
+| `org.porvenir.Config` | `load(pipeline, name)`, `parse`, `check`, `entry` |
+| `org.porvenir.Shell` | `run`, `output`, `quote` |
+
+`WithSecretEnv` rechaza valores vacíos o que contengan `"`, `$`, `` ` ``, `\` o saltos de línea, porque quien lo llama los inserta entre comillas dobles en la shell.
 
 ## `resources/azure.json`
 
 | Campo | Descripción |
 | --- | --- |
-| `tenantId` | ID del tenant de Microsoft Entra ID. |
-| `credentialsId` | ID de la credencial de Jenkins. |
-| `keyVault` | Nombre del Key Vault, sin `https://` ni dominio. |
+| `accounts.<alias>.tenantId` | ID del tenant de Microsoft Entra ID. |
+| `accounts.<alias>.credentialsId` | ID de la credencial de Jenkins. |
+| `accounts.<alias>.subscriptionId` | Suscripción opcional. |
+| `keyVaults.<alias>` | Nombre real del Key Vault. |
 
 ## `resources/databricks.json`
 
-El objeto `databricks` tiene una entrada por rama. La correspondencia con los ambientes está en `configKeys()`, dentro de `vars/databricks.groovy`.
-
-| Clave | Ramas que despliegan | Ambiente y target | Aprobación manual |
-| --- | --- | --- | --- |
-| `develop` | `develop` | `dev` | No |
-| `release` | `release` y `release/*` | `qa` | No |
-| `main` | `main` | `prod` | Sí |
-
-Los nombres de rama distinguen mayúsculas y minúsculas. El target de `databricks.yml` se llama igual que el ambiente. Define ahí las variables propias de cada ambiente.
-
-Campos de cada entrada:
+El objeto `databricks` tiene las entradas `develop` (dev), `release` (qa) y `main` (prod).
 
 | Campo | Descripción |
 | --- | --- |
-| `host` | URL del workspace (`https://...azuredatabricks.net`). |
-| `serviceAccount` | Identificador de la cuenta de servicio. Puede ir vacío. |
+| `host` | URL del workspace. |
+| `serviceAccount` | Se copia a `DEPLOY_DATABRICKS_SA_NAME`. Los scripts lo usan como nombre de la cuenta de almacenamiento de destino. |
 
-### `serviceAccount`
+## `resources/pipeline.json`
 
-Es el nombre con el que se buscan las credenciales en el Key Vault de `azure.json`: `<serviceAccount>-client-id` y `<serviceAccount>-client-secret`. No escribas el secreto en este campo.
+| Campo | Descripción |
+| --- | --- |
+| `environments.<clave>.name` | Nombre descriptivo del ambiente. |
+| `environments.<clave>.branches` | Ramas exactas, o prefijos terminados en `*`. |
+| `pullRequestBodyVariables` | Variables donde buscar el cuerpo del pull request, en orden. |
 
-- Admite letras, números y `-`, `_`, `.` y `@`, hasta 113 caracteres.
-- En los nombres de los secretos, `_`, `.` y `@` se cambian por `-`. Por ejemplo, `svc_qa` busca `svc-qa-client-id`.
-- Si está vacío, se usa `databricks-<ambiente>`, por ejemplo `databricks-qa-client-id`.
+## `resources/databricks-scripts.json`
+
+Se explica en [Scripts de PowerShell](scripts.md).

@@ -1,11 +1,17 @@
 @Library('databricks-shared-library@main') _
 
-// develop -> dev, release or release/* -> qa, main -> prod.
-// The workspace of each environment comes from resources/databricks.json.
-databricks.pipeline(
-    agent      : 'databricks',
-    bundleDir  : '.',
-    testCommand: 'python3 -m pytest -q',
-    approvers  : 'release-managers',
-    jobs       : ['example_smoke_test']
-)
+// Uso previsto. Revisa docs/pendientes.md antes de ejecutarlo en Jenkins.
+// 'kubernetes-azcli' es un agente de Kubernetes con un contenedor llamado 'azcli'.
+node('kubernetes-azcli') {
+    stage('Checkout') {
+        checkout scm
+    }
+    stage('Init') {
+        // Define env.environment y env.branch a partir de la rama.
+        environment()
+        // Opcional: cuerpo del pull request del que se leen los parámetros.
+        // env.PR_BODY = '...'
+        databricks.init()
+    }
+    // Aquí irían los pasos pendientes: databricks.getScripts(), construcción y despliegue.
+}

@@ -1,0 +1,238 @@
+{
+  "sourceFolder": "scripts",
+  "targetFolder": "Databricks/scripts",
+  "workFolder": "DatabricksFiles",
+  "optionalPlaceholder": "$({name})",
+  "deployParameter": "FilePathResources",
+  "handoffs": {
+    "CATALOGS_NAMES": {
+      "file": "catalogsInfoJson.json",
+      "placeholder": "$(SetCatalogsNames.CatalogsNames)"
+    },
+    "SCHEMAS_NAMES": {
+      "file": "schemasInfoJson.json",
+      "placeholder": "$(SetSchemasNames.SchemasNames)"
+    },
+    "CLUSTERS_ID": {
+      "file": "clustersInfoJson.json",
+      "placeholder": "$(SetClustersId.ClustersId)"
+    }
+  },
+  "components": [
+    {
+      "name": "EXTERNAL_LOCATIONS",
+      "build": {
+        "script": "ext_locations/DatabricksBuildExtLocations.ps1",
+        "required": [
+          "DATABRICKS_HOST",
+          "DATABRICKS_ORIGIN_TOKEN"
+        ],
+        "optional": [
+          "ORIGIN_DATABRICKS_EXTLOCATION_RENAME_JSON",
+          "ORIGIN_DATABRICKS_EXTLOCATIONS_LIST_TO_DEPLOY"
+        ]
+      },
+      "deploy": {
+        "script": "ext_locations/DatabricksDeployExtLocations.ps1",
+        "required": [
+          "DATABRICKS_DESTINATION_TOKEN",
+          "DEPLOY_DATABRICKS_HOST",
+          "DEPLOY_DATABRICKS_SA_NAME"
+        ],
+        "optional": []
+      },
+      "artifacts": [
+        "extlocations.json"
+      ]
+    },
+    {
+      "name": "CATALOGS",
+      "build": {
+        "script": "catalogs/DatabricksBuildCatalogs.ps1",
+        "required": [
+          "DATABRICKS_HOST",
+          "DATABRICKS_ORIGIN_TOKEN"
+        ],
+        "optional": [
+          "ORIGIN_DATABRICKS_CATALOGS_RENAME_JSON",
+          "ORIGIN_DATABRICKS_CATALOGS_LIST_TO_DEPLOY"
+        ]
+      },
+      "deploy": {
+        "script": "catalogs/DatabricksDeployCatalogs.ps1",
+        "required": [
+          "DATABRICKS_DESTINATION_TOKEN",
+          "DEPLOY_DATABRICKS_HOST",
+          "DEPLOY_DATABRICKS_SA_NAME"
+        ],
+        "optional": []
+      },
+      "artifacts": [
+        "catalogs.json"
+      ]
+    },
+    {
+      "name": "SCHEMAS",
+      "build": {
+        "script": "schemas/DatabricksBuildSchemas.ps1",
+        "required": [
+          "DATABRICKS_HOST",
+          "DATABRICKS_ORIGIN_TOKEN"
+        ],
+        "optional": [
+          "ORIGIN_DATABRICKS_SCHEMAS_RENAME_JSON",
+          "ORIGIN_DATABRICKS_SCHEMAS_LIST_TO_DEPLOY"
+        ],
+        "handoffs": [
+          "CATALOGS_NAMES"
+        ]
+      },
+      "deploy": {
+        "script": "schemas/DatabricksDeploySchemas.ps1",
+        "required": [
+          "DATABRICKS_DESTINATION_TOKEN",
+          "DEPLOY_DATABRICKS_HOST",
+          "DEPLOY_DATABRICKS_SA_NAME"
+        ],
+        "optional": []
+      },
+      "artifacts": [
+        "schemas.json"
+      ]
+    },
+    {
+      "name": "VOLUMES",
+      "build": {
+        "script": "volumes/DatabricksBuildVolumes.ps1",
+        "required": [
+          "DATABRICKS_HOST",
+          "DATABRICKS_ORIGIN_TOKEN"
+        ],
+        "optional": [
+          "ORIGIN_DATABRICKS_VOLUMES_RENAME_JSON",
+          "ORIGIN_DATABRICKS_VOLUMES_LIST_TO_DEPLOY"
+        ],
+        "handoffs": [
+          "CATALOGS_NAMES",
+          "SCHEMAS_NAMES"
+        ]
+      },
+      "deploy": {
+        "script": "volumes/DatabricksDeployVolumes.ps1",
+        "required": [
+          "DATABRICKS_DESTINATION_TOKEN",
+          "DEPLOY_DATABRICKS_HOST"
+        ],
+        "optional": []
+      },
+      "artifacts": [
+        "volumes.json"
+      ]
+    },
+    {
+      "name": "CLUSTERS",
+      "build": {
+        "script": "clusters/DatabricksBuildClusters.ps1",
+        "required": [
+          "DATABRICKS_HOST",
+          "DATABRICKS_ORIGIN_TOKEN"
+        ],
+        "optional": [
+          "ORIGIN_DATABRICKS_CLUSTERS_RENAME_JSON",
+          "ORIGIN_DATABRICKS_CLUSTERS_POLICIES_MAXIMUM_AMOUNT_OF_CPUS",
+          "ORIGIN_DATABRICKS_CLUSTERS_POLICIES_SERIES_OF_PERMITTED_MACHINES",
+          "ORIGIN_DATABRICKS_CLUSTERS_POLICIES_VALIDATE_AUTO_END_AT_ZERO",
+          "ORIGIN_DATABRICKS_CLUSTERS_LIST_TO_DEPLOY",
+          "ORIGIN_DATABRICKS_CLUSTERS_TAGS_JSON",
+          "ORIGIN_DATABRICKS_CLUSTERS_POLICIES_MAX_WORKERS",
+          "ORIGIN_DATABRICKS_CLUSTERS_POLICIES_DO_NOT_ALLOW_PHOTON",
+          "ORIGIN_DATABRICKS_CLUSTERS_PERMISSION"
+        ]
+      },
+      "deploy": {
+        "script": "clusters/DatabricksDeployClusters.ps1",
+        "required": [
+          "DATABRICKS_DESTINATION_TOKEN",
+          "DEPLOY_DATABRICKS_HOST"
+        ],
+        "optional": []
+      },
+      "artifacts": [
+        "clusters.json",
+        "libraries.json",
+        "cluster_permissions.json",
+        "cluster_policies.json"
+      ]
+    },
+    {
+      "name": "JOBS",
+      "build": {
+        "script": "jobs/DatabricksBuildJobs.ps1",
+        "required": [
+          "DATABRICKS_HOST",
+          "DATABRICKS_ORIGIN_TOKEN",
+          "CONF_FOLDER_DESTINATION_NAME",
+          "CONF_ROOT_ARTIFACT"
+        ],
+        "optional": [
+          "ORIGIN_DATABRICKS_JOB_EXPAND_TASKS",
+          "ORIGIN_DATABRICKS_JOB_RENAME_JSON",
+          "ORIGIN_DATABRICKS_JOB_RENAME_PARAMETERS",
+          "ORIGIN_DATABRICKS_JOBS_LIST_TO_DEPLOY",
+          "ORIGIN_DATABRICKS_JOBS_TAGS_JSON",
+          "CONF_COMPONENTS_EXCLUDE_LIST"
+        ]
+      },
+      "deploy": {
+        "script": "jobs/DatabricksDeployJobs.ps1",
+        "required": [
+          "DATABRICKS_DESTINATION_TOKEN",
+          "DEPLOY_DATABRICKS_HOST"
+        ],
+        "optional": [
+          "ORIGIN_DATABRICKS_JOB_EXPAND_TASKS"
+        ],
+        "handoffs": [
+          "CLUSTERS_ID"
+        ]
+      },
+      "artifacts": [
+        "jobs.json"
+      ]
+    },
+    {
+      "name": "DASHBOARDS",
+      "build": {
+        "script": "dashboards/DatabricksBuildDashboard.ps1",
+        "required": [
+          "DATABRICKS_HOST",
+          "DATABRICKS_ORIGIN_TOKEN"
+        ],
+        "optional": []
+      },
+      "deploy": {
+        "script": "dashboards/DatabricksDeployDashboard.ps1",
+        "required": [
+          "DEPLOY_DATABRICKS_HOST",
+          "DATABRICKS_DESTINATION_TOKEN"
+        ],
+        "optional": []
+      },
+      "artifacts": [
+        "dashboards.json"
+      ]
+    }
+  ],
+  "tokenScript": {
+    "script": "security/GenerateDatabricksToken.ps1",
+    "required": [
+      "TENANT_ID_SP",
+      "CLIENT_ID_SP",
+      "CLIENT_SECRET_SP",
+      "DATABRICKS_HOST"
+    ],
+    "optional": [
+      "OPTIONAL_ACCESS_TOKEN"
+    ]
+  }
+}
