@@ -1,3 +1,68 @@
+import groovy.transform.Field
+import org.porvenir.pipelineUtility
+
+@Field def pipelineUtil = new pipelineUtility()
+@Field def azureService
+@Field def config
+
+// Rama origen y destino
+@Field def originKey = ''
+@Field def targetKey = ''
+
+// Variables relacionadas al ambiente origen
+@Field def databricksOriginDetails
+@Field def originEnvironmentToken = ''
+
+// Variables relacionadas al ambiente destino
+@Field def databricksTargetDetails
+@Field def targetEnvironmentToken = ''
+
+// Variables de configuracion
+@Field def databricksCfg = "/root/.databrickscfg_dir/.databrickscfg"
+@Field def scriptsFolder = 'Databricks/scripts'
+@Field def CONF_FOLDER_DATABRICKS_FILES = 'DatabricksFiles'
+@Field def CONF_FOLDER_DESTINATION_NAME = '/'
+@Field def CONF_ROOT_ARTIFACT = ''
+@Field def CONF_COMPONENTS_EXCLUDE_LIST = ""
+@Field def DEPLOY_DATABRICKS_SA_NAME = ""
+
+// Variables relacionadas a los clusters de Databricks
+@Field def ORIGIN_DATABRICKS_CLUSTERS_LIST_TO_DEPLOY = ""
+@Field def ORIGIN_DATABRICKS_CLUSTERS_RENAME_JSON = ""
+@Field def ORIGIN_DATABRICKS_CLUSTERS_TAGS_JSON = ""
+@Field def ORIGIN_DATABRICKS_CLUSTERS_POLICIES_MAX_WORKERS = ""
+@Field def ORIGIN_DATABRICKS_CLUSTERS_POLICIES_DO_NOT_ALLOW_PHOTON = ""
+@Field def ORIGIN_DATABRICKS_CLUSTERS_POLICIES_MAXIMUM_AMOUNT_OF_C
+PUS = ""
+@Field def ORIGIN_DATABRICKS_CLUSTERS_POLICIES_SERIES_OF_PERMITTED_MAC
+HINES = ""
+@Field def ORIGIN_DATABRICKS_CLUSTERS_POLICIES_VALIDATE_AUTO_END_AT_Z
+ERO = ""
+@Field def ORIGIN_DATABRICKS_CLUSTERS_PERMISSION = ""
+
+// Variables relacionadas a los jobs de Databricks
+@Field def ORIGIN_DATABRICKS_JOB_EXPAND_TASKS = ""
+@Field def ORIGIN_DATABRICKS_JOB_RENAME_JSON = ""
+@Field def ORIGIN_DATABRICKS_JOBS_LIST_TO_DEPLOY = ""
+@Field def ORIGIN_DATABRICKS_JOBS_TAGS_JSON = ""
+@Field def ORIGIN_DATABRICKS_JOB_RENAME_PARAMETERS = ""
+
+// Variables relacionadas a los external locations de Databricks
+@Field def ORIGIN_DATABRICKS_EXTLOCATION_RENAME_JSON = ""
+@Field def ORIGIN_DATABRICKS_EXTLOCATIONS_LIST_TO_DEPLOY = ""
+
+// Variables relacionadas a los catalogs de Databricks
+@Field def ORIGIN_DATABRICKS_CATALOGS_RENAME_JSON = ""
+@Field def ORIGIN_DATABRICKS_CATALOGS_LIST_TO_DEPLOY = ""
+
+// Variables relacionadas a los schemas de Databricks
+@Field def ORIGIN_DATABRICKS_SCHEMAS_RENAME_JSON = ""
+@Field def ORIGIN_DATABRICKS_SCHEMAS_LIST_TO_DEPLOY = ""
+    
+// Variables relacionadas a los volumes de Databricks
+@Field def ORIGIN_DATABRICKS_VOLUMES_RENAME_JSON = ""
+@Field def ORIGIN_DATABRICKS_VOLUMES_LIST_TO_DEPLOY = ""
+    
 import com.cloudbees.groovy.cps.NonCPS
 import org.company.Config
 import org.company.KeyVault
