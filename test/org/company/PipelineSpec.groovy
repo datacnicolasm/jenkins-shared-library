@@ -12,6 +12,7 @@ abstract class PipelineSpec extends Specification {
     List<String> commands = []   // Databricks CLI calls
     List<String> trace = []      // Ordered events
     List<String> envVars = []
+    List<String> secretNames = []
     List<Map> inputs = []
     Map<String, String> outputs = ['version': '{"Major":1,"Version":"1.34.0"}']
     Map<String, String> resources = [:]
@@ -52,6 +53,7 @@ abstract class PipelineSpec extends Specification {
         if (script.endsWith('mktemp -d\n')) return '/tmp/fake'
         def vault = script =~ /https:\/\/([a-z0-9-]+)\.vault\.azure\.net/
         if (vault.find()) trace << "vault ${vault.group(1)}".toString()
+        (script =~ /vault\.azure\.net\/secrets\/([A-Za-z0-9-]+)/).each { secretNames << it[1] }
         def match = script =~ ~'databricks (.*?)( 2>.*)?\n'
         if (!match.find()) return null
         String cmd = match.group(1)

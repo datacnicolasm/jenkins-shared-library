@@ -1,8 +1,11 @@
 @Library('databricks-shared-library@main') _
 
-// Environments, branches and approvals come from resources/databricks.json.
+// develop -> dev, release or release/* -> qa, main -> prod.
+// The workspace of each environment comes from resources/databricks.json.
 databricks.pipeline(
     agent      : 'databricks',
     bundleDir  : '.',
-    testCommand: 'python3 -m pytest -q'
+    testCommand: 'python3 -m pytest -q',
+    approvers  : 'release-managers',
+    jobs       : ['example_smoke_test']
 )

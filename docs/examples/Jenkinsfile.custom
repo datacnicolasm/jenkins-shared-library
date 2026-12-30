@@ -17,7 +17,7 @@ pipeline {
             steps {
                 script {
                     databricks.syncRepo('dev', 'https://github.com/my-org/notebooks.git',
-                                        '/Workspace/deployments/notebooks', 'main')
+                                        '/Workspace/deployments/notebooks', 'develop')
                     def run = databricks.runJob('dev', 123456789)
                     echo "Run finished: ${run.run_page_url}"
                 }

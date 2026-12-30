@@ -56,6 +56,11 @@ esac
         Shell.output(steps, 'echo "${API_KEY:-none}"') == 'none'
     }
 
+    def "KeyVault reads the default vault from azure.json"() {
+        expect:
+        new KeyVault(steps).defaultVault() == Config.parse(new File('resources/azure.json').text).keyVault
+    }
+
     def "secrets travel through stdin and never appear in commands"() {
         when:
         new KeyVault(steps).withSecrets('kv-example', [API_KEY: 'api-key']) { }

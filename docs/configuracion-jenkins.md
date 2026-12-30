@@ -22,8 +22,10 @@ No hacen falta plugins de Azure ni de Databricks.
 1. Crea un service principal para Jenkins en Microsoft Entra ID.
 2. Crea un Key Vault y un service principal de Databricks por ambiente.
 3. Añade cada service principal de Databricks a su workspace con los permisos mínimos necesarios.
-4. Guarda en cada Key Vault dos secretos: `databricks-client-id` y `databricks-client-secret`.
-5. Concede al service principal de Jenkins el rol **Key Vault Secrets User** en cada Key Vault.
+4. Guarda en el Key Vault dos secretos por cuenta: `<serviceAccount>-client-id` y `<serviceAccount>-client-secret`. Por ejemplo, para `svc-dev` son `svc-dev-client-id` y `svc-dev-client-secret`.
+5. Concede al service principal de Jenkins el rol **Key Vault Secrets User** en el Key Vault.
+
+Si dejas `serviceAccount` vacío, la librería busca los secretos con el prefijo `databricks-dev`, `databricks-qa` o `databricks-prod`, por ejemplo `databricks-dev-client-id`.
 
 ## Crear la credencial en Jenkins
 
@@ -38,7 +40,7 @@ Ve a **Manage Jenkins → Credentials → System → Global credentials → Add 
 
 ## Completar la configuración
 
-Edita `resources/azure.json` y `resources/databricks.json` con tus valores reales. Cada campo se explica en la [referencia](referencia.md). Los archivos JSON solo guardan nombres de credenciales y de secretos.
+Edita `resources/azure.json` y `resources/databricks.json` con tus valores reales. Cada campo se explica en la [referencia](referencia.md). Los archivos JSON solo guardan identificadores y nombres. Los secretos se quedan en Jenkins y en Key Vault.
 
 ## Registrar la librería
 
@@ -52,7 +54,7 @@ Regístrala como librería global de confianza. A nivel de carpeta se ejecuta en
 
 ## Crear el job
 
-Crea un **Multibranch Pipeline** sobre el repositorio de tu bundle, con el `Jenkinsfile` en la raíz. Si usas la opción `agent`, asigna esa etiqueta a tus agentes.
+Crea un **Multibranch Pipeline** sobre el repositorio de tu bundle, con el `Jenkinsfile` en la raíz. El descubrimiento de ramas debe incluir `develop`, `release` o `release/*` y `main`. En `databricks.yml`, define los targets `dev`, `qa` y `prod`. Si usas la opción `agent`, asigna esa etiqueta a tus agentes.
 
 ## Solución de problemas
 
@@ -62,5 +64,8 @@ Crea un **Multibranch Pipeline** sobre el repositorio de tu bundle, con el `Jenk
 | `curl: (22) ... 400` o `401` | Tenant, client ID o secreto incorrectos o caducados. |
 | `curl: (22) ... 403` | El service principal de Jenkins no tiene permiso en el Key Vault. |
 | `curl: (22) ... 404` | El secreto no existe en el Key Vault. |
-| `Unknown environment` | El ambiente no está en `databricks.json`. |
+| `Unknown environment` | El ambiente indicado no es `dev`, `qa` ni `prod`. |
+| `Missing 'databricks.<clave>'` | Falta esa entrada en `databricks.json`. |
+| `Invalid value for 'serviceAccount'` | `serviceAccount` tiene caracteres no admitidos o es demasiado largo. |
+| `No deployment for branch` | La rama no es `develop`, `release`, `release/*` ni `main`, o es un pull request. |
 | `databricks: not found` | Falta la Databricks CLI en el agente. |

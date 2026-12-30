@@ -11,7 +11,7 @@
 ## Clases genéricas
 
 - **`AzureAuth`** lee `azure.json`, expone el service principal con `withCredentials` y pide tokens OAuth a Microsoft Entra ID.
-- **`KeyVault`** usa `AzureAuth` para obtener un token y lee secretos mediante la API REST de Key Vault.
+- **`KeyVault`** usa `AzureAuth` para obtener un token y lee secretos mediante la API REST de Key Vault. `defaultVault()` devuelve el Key Vault indicado en `azure.json`.
 - **`Config`** carga los archivos de `resources/` y valida valores.
 - **`Shell`** ejecuta comandos sin traza y entrecomilla los argumentos.
 
@@ -22,7 +22,7 @@ import org.company.KeyVault
 import org.company.Shell
 
 def listFiles() {
-    new KeyVault(this).withSecrets('kv-example-dev', [API_KEY: 'storage-api-key']) {
+    new KeyVault(this).withSecrets('kv-example', [API_KEY: 'storage-api-key']) {
         Shell.run(this, 'my-tool list')   // my-tool recibe $API_KEY
     }
 }
@@ -30,20 +30,20 @@ def listFiles() {
 
 ## Recorrido de `databricks.deploy('dev')`
 
-1. `deploy` llama a `bundle`, que arma el comando con `bundleArgs`.
-2. `connect` busca `dev` en `databricks.json`.
+1. `deploy` llama a `bundle`, que abre una conexión con `connect`.
+2. `connect` traduce `dev` a la clave `develop` y lee `host` y `serviceAccount` en `databricks.json`.
 3. `KeyVault.withSecrets` crea una carpeta temporal privada en el agente.
 4. `AzureAuth.saveToken` pide un token para Key Vault.
-5. `KeyVault` descarga `databricks-client-id` y `databricks-client-secret`.
-6. `Shell.run` exporta esos valores como `ARM_CLIENT_ID` y `ARM_CLIENT_SECRET` y ejecuta la CLI.
+5. `KeyVault` descarga `<serviceAccount>-client-id` y `<serviceAccount>-client-secret`. Si `serviceAccount` está vacío, usa `databricks-dev`.
+6. `Shell.run` exporta esos valores como `ARM_CLIENT_ID` y `ARM_CLIENT_SECRET` y ejecuta la CLI con `--target dev`.
 7. Al terminar, incluso si hay un error, se borra la carpeta temporal.
 
 ## Dos identidades
 
 | Identidad | Dónde vive | Para qué sirve |
 | --- | --- | --- |
-| Service principal de Jenkins | Credencial de Jenkins | Leer los Key Vault. |
-| Service principal de cada ambiente | Secretos en su Key Vault | Operar en el workspace de Databricks. |
+| Service principal de Jenkins | Credencial de Jenkins | Leer el Key Vault. |
+| Cuenta de servicio de cada ambiente | Secretos en el Key Vault | Operar en el workspace de Databricks. |
 
 ## Seguridad
 
@@ -58,9 +58,9 @@ Limitaciones que conviene conocer:
 
 - Jenkins no enmascara en el log los secretos leídos de Key Vault. No los imprimas.
 - Los secretos solo están disponibles en comandos ejecutados con `Shell.run` o `Shell.output`.
-- Los comandos de la CLI y sus argumentos aparecen en el log. No pongas secretos en `vars` ni en `params`.
+- Los comandos de la CLI y sus argumentos aparecen en el log. No pongas secretos en `params`.
 - `testCommand` se ejecuta tal cual en la shell.
-- El service principal de Jenkins puede leer todos los Key Vault configurados, y cualquier `Jenkinsfile` puede llamar a `databricks.deploy('prod')`. La aprobación solo se aplica dentro de `databricks.pipeline()`. En un entorno real, separa las credenciales de producción y restringe quién puede usarlas.
+- El service principal de Jenkins puede leer los secretos de todos los ambientes, y cualquier `Jenkinsfile` puede llamar a `databricks.deploy('prod')`. La aprobación solo se aplica dentro de `databricks.pipeline()`. En un entorno real, separa las credenciales de producción y restringe quién puede usarlas.
 
 ## Compatibilidad con CPS
 

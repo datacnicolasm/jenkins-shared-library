@@ -4,7 +4,8 @@ import org.company.KeyVault
 import org.company.Shell
 
 // All Databricks logic lives in this file.
-// Environments (dev, qa, prod) are defined in resources/databricks.json.
+// Environments are defined in resources/databricks.json, keyed by branch:
+// develop = dev, release = qa, main = prod.
 
 // ---------------------------------------------------------------------------
 // Bundles
@@ -99,17 +100,21 @@ def syncRepo(String environment, String url, String target, String branch) {
 // ---------------------------------------------------------------------------
 
 /**
- * Deploys to every environment mapped to the current branch, following
- * promotionOrder in resources/databricks.json. Other branches and pull requests only validate.
- * Options: agent, bundleDir, testCommand.
+ * Deploys to the environment mapped to the current branch.
+ * Other branches and pull requests only validate dev.
+ * Options: agent, bundleDir, testCommand, approvers, jobs.
  */
 def pipeline(Map options) {
+    List known = ['agent', 'bundleDir', 'testCommand', 'approvers', 'jobs']
     for (key in options.keySet().toList()) {
-        if (!(key in ['agent', 'bundleDir', 'testCommand'])) {
-            error("Unknown option '${key}'. Use agent, bundleDir or testCommand.".toString())
+        if (!(key in known)) {
+            error("Unknown option '${key}'. Use one of: ${known.join(', ')}".toString())
         }
     }
-    Map config = Config.load(this, 'databricks')
+    List jobs = options.jobs ?: []
+    for (int i = 0; i < jobs.size(); i++) {
+        runArgs(jobs[i], [:])
+    }
 
     node(options.agent ?: '') {
         timeout(time: 120, unit: 'MINUTES') {
@@ -127,16 +132,15 @@ def pipeline(Map options) {
                     }
                 }
 
-                List selected = selectEnvironments(config, branch, env.CHANGE_ID ? true : false)
+                String environment = selectEnvironment(branch, env.CHANGE_ID ? true : false)
                 dir(options.bundleDir ?: '.') {
-                    if (selected.isEmpty()) {
+                    if (environment) {
+                        promote(environment, options.approvers, jobs)
+                    } else {
                         echo "No deployment for branch '${branch}'. Validating only."
-                        stage("Validate ${config.validationEnvironment}") {
-                            validate(config.validationEnvironment)
+                        stage('Validate dev') {
+                            validate('dev')
                         }
-                    }
-                    for (int i = 0; i < selected.size(); i++) {
-                        promote(selected[i], config.environments[selected[i]])
                     }
                 }
             } finally {
@@ -150,20 +154,20 @@ def pipeline() {
     pipeline([:])
 }
 
-def promote(String environment, Map settings) {
+def promote(String environment, String approvers, List jobs) {
     stage("Validate ${environment}") {
         connect(environment) {
-            cli(bundleArgs(settings, 'validate', []))
-            cli(bundleArgs(settings, 'plan', []))
+            cli(bundleArgs(environment, 'validate', []))
+            cli(bundleArgs(environment, 'plan', []))
         }
     }
-    if (settings.requireApproval) {
+    if (environment == 'prod') {
         // Approval happens outside the authenticated block.
         stage("Approve ${environment}") {
             timeout(time: 60, unit: 'MINUTES') {
                 Map approval = [message: "Deploy to ${environment}?".toString(), ok: 'Deploy']
-                if (settings.approvers) {
-                    approval.submitter = settings.approvers
+                if (approvers) {
+                    approval.submitter = approvers
                 }
                 input(approval)
             }
@@ -172,12 +176,11 @@ def promote(String environment, Map settings) {
     stage("Deploy ${environment}") {
         deploy(environment)
     }
-    List jobs = settings.jobs ?: []
     if (!jobs.isEmpty()) {
         stage("Run jobs ${environment}") {
             connect(environment) {
                 for (int i = 0; i < jobs.size(); i++) {
-                    cli(bundleArgs(settings, 'run', runArgs(jobs[i], [:])))
+                    cli(bundleArgs(environment, 'run', runArgs(jobs[i], [:])))
                 }
             }
         }
@@ -189,25 +192,31 @@ def promote(String environment, Map settings) {
 // ---------------------------------------------------------------------------
 
 def environmentConfig(String environment) {
-    Map environments = Config.load(this, 'databricks').environments
-    if (!environments.containsKey(environment)) {
-        error("Unknown environment '${environment}'. Use one of: ${environments.keySet().join(', ')}".toString())
+    Map keys = configKeys()
+    if (!keys.containsKey(environment)) {
+        error("Unknown environment '${environment}'. Use one of: ${keys.keySet().join(', ')}".toString())
     }
-    return environments[environment]
+    String key = keys[environment]
+    Map settings = Config.load(this, 'databricks').databricks?.get(key)
+    if (!settings) {
+        error("Missing 'databricks.${key}' in resources/databricks.json".toString())
+    }
+    return settings
 }
 
-/** Runs a block authenticated as the environment's service principal. */
+/** Runs a block authenticated as the environment's service account. */
 def connect(String environment, Closure body) {
     Map settings = environmentConfig(environment)
     String host = Config.check(settings.host, /https:\/\/[a-z0-9.-]+\.azuredatabricks\.net/, 'host')
-    KeyVault keyVault = new KeyVault(this)
-    String tenantId = keyVault.auth.load().tenantId
-
     // Names of the secrets in Key Vault. The values are read on the agent.
-    Map secrets = [ARM_CLIENT_ID: settings.clientIdSecretName, ARM_CLIENT_SECRET: settings.clientSecretName]
+    Map secrets = secretNames(environment, settings.serviceAccount)
+
+    KeyVault keyVault = new KeyVault(this)
+    String vault = keyVault.defaultVault()
+    String tenantId = keyVault.auth.load().tenantId
     List vars = ['DATABRICKS_HOST=' + host, 'DATABRICKS_AUTH_TYPE=azure-client-secret', 'ARM_TENANT_ID=' + tenantId]
 
-    return keyVault.withSecrets(settings.keyVault, secrets) {
+    return keyVault.withSecrets(vault, secrets) {
         withEnv(vars) {
             body()
         }
@@ -215,9 +224,8 @@ def connect(String environment, Closure body) {
 }
 
 def bundle(String environment, String action, List extra) {
-    List args = bundleArgs(environmentConfig(environment), action, extra)
     connect(environment) {
-        cli(args)
+        cli(bundleArgs(environment, action, extra))
     }
 }
 
@@ -240,20 +248,35 @@ def checkCli() {
     }
 }
 
+/** Maps each environment to its key under "databricks" in resources/databricks.json. */
 @NonCPS
-List bundleArgs(Map settings, String action, List extra) {
-    String name = /[A-Za-z0-9_][A-Za-z0-9_.-]*/
+Map configKeys() {
+    return [dev: 'develop', qa: 'release', prod: 'main']
+}
+
+/**
+ * serviceAccount names the account whose credentials are in Key Vault as
+ * <serviceAccount>-client-id and <serviceAccount>-client-secret.
+ * When it is empty, databricks-<environment> is used.
+ */
+@NonCPS
+Map secretNames(String environment, String serviceAccount) {
+    String account = serviceAccount?.trim() ?: "databricks-${environment}".toString()
+    Config.check(account, /[A-Za-z0-9][A-Za-z0-9_.@-]{0,112}/, 'serviceAccount')
+    // Key Vault secret names only allow letters, digits and hyphens.
+    String prefix = account.replaceAll(/[_.@]/, '-')
+    return [ARM_CLIENT_ID: prefix + '-client-id', ARM_CLIENT_SECRET: prefix + '-client-secret']
+}
+
+/** The bundle target in databricks.yml has the same name as the environment. */
+@NonCPS
+List bundleArgs(String environment, String action, List extra) {
     List args = ['bundle', action]
     if (action == 'run') {
         args << extra[0]
         extra = extra.drop(1)
     }
-    args.addAll(['--target', Config.check(settings.target, name, 'target')])
-    (settings.vars ?: [:]).each { key, value ->
-        Config.check(key, name, 'vars')
-        // The CLI reads --var as CSV, so the pair is wrapped in double quotes.
-        args << '--var="' + "${key}=${value}".replace('"', '""') + '"'
-    }
+    args.addAll(['--target', environment])
     return args + extra
 }
 
@@ -305,10 +328,13 @@ String branchName(String branch, String gitBranch) {
     return branch ?: gitBranch?.replaceFirst(/^(refs\/heads\/|origin\/)/, '')
 }
 
+/** Returns the environment a branch deploys to, or null if it deploys nowhere. */
 @NonCPS
-List selectEnvironments(Map config, String branch, boolean pullRequest) {
+String selectEnvironment(String branch, boolean pullRequest) {
     if (pullRequest || !branch) {
-        return []
+        return null
     }
-    return config.promotionOrder.findAll { name -> config.environments[name]?.branches?.contains(branch) }
+    // Both 'release' and 'release/<name>' deploy to qa.
+    String key = branch ==~ /release\/.+/ ? 'release' : branch
+    return configKeys().find { environment, configKey -> configKey == key }?.key
 }

@@ -49,7 +49,7 @@ return new FakeSteps().drive()
 '''
 
     static final String DRIVER = '''
-pipeline(testCommand: 'make test')
+pipeline(testCommand: 'make test', approvers: 'ops', jobs: ['smoke'])
 runBundleJob('dev', 'etl', [a: 1])
 runJob('dev', 1)
 importDir('dev', 'nb', '/Workspace/app')
@@ -94,6 +94,7 @@ return [result: r.id, log: log]
         suspensions > 10
         result.result == 6
         result.log.contains('input')
+        result.log.any { it.contains('bundle run smoke --target prod') }
         result.log.any { it.contains('repos update 5 --branch main') }
         result.log.any { it.contains('repos update 6 --branch main') }
     }

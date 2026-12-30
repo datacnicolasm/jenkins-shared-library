@@ -28,13 +28,15 @@ Databricks llama ahora *Declarative Automation Bundles* a los antiguos *Databric
 | `agent` | cualquiera | Etiqueta del agente. |
 | `bundleDir` | `.` | Carpeta del bundle. |
 | `testCommand` | — | Comando de pruebas, ejecutado sin credenciales. |
+| `approvers` | cualquiera | Usuarios o grupos, separados por comas, que pueden aprobar `prod`. |
+| `jobs` | ninguno | Lista de jobs del bundle que se ejecutan tras desplegar. |
 
 Flujo:
 
 1. Descarga el código y comprueba la versión de la CLI.
 2. Ejecuta `testCommand`, si existe.
-3. Para cada ambiente de `promotionOrder` cuya lista `branches` incluye la rama actual: valida, muestra el plan, pide aprobación si corresponde, despliega y ejecuta los jobs.
-4. Si ningún ambiente coincide, o es un pull request, solo valida `validationEnvironment`.
+3. Elige el ambiente según la rama: valida, muestra el plan, pide aprobación si es `prod`, despliega y ejecuta los `jobs`.
+4. Si la rama no corresponde a ningún ambiente, o es un pull request, solo valida `dev`.
 5. Limpia el workspace de Jenkins.
 
 El pipeline dura como máximo 120 minutos y cada aprobación espera hasta 60.
@@ -45,26 +47,31 @@ El pipeline dura como máximo 120 minutos y cada aprobación espera hasta 60.
 | --- | --- |
 | `tenantId` | ID del tenant de Microsoft Entra ID. |
 | `credentialsId` | ID de la credencial de Jenkins. |
+| `keyVault` | Nombre del Key Vault, sin `https://` ni dominio. |
 
 ## `resources/databricks.json`
 
-| Campo | Descripción |
-| --- | --- |
-| `promotionOrder` | Orden en que se despliegan los ambientes. |
-| `validationEnvironment` | Ambiente que se valida cuando no hay despliegue. |
-| `environments` | Configuración de cada ambiente. |
+El objeto `databricks` tiene una entrada por rama. La correspondencia con los ambientes está en `configKeys()`, dentro de `vars/databricks.groovy`.
 
-Campos de cada ambiente:
+| Clave | Ramas que despliegan | Ambiente y target | Aprobación manual |
+| --- | --- | --- | --- |
+| `develop` | `develop` | `dev` | No |
+| `release` | `release` y `release/*` | `qa` | No |
+| `main` | `main` | `prod` | Sí |
+
+Los nombres de rama distinguen mayúsculas y minúsculas. El target de `databricks.yml` se llama igual que el ambiente. Define ahí las variables propias de cada ambiente.
+
+Campos de cada entrada:
 
 | Campo | Descripción |
 | --- | --- |
 | `host` | URL del workspace (`https://...azuredatabricks.net`). |
-| `target` | Target de `databricks.yml`. |
-| `keyVault` | Nombre del Key Vault, sin `https://` ni dominio. |
-| `clientIdSecretName` | Nombre del secreto con el client ID. |
-| `clientSecretName` | Nombre del secreto con el secreto de cliente. |
-| `branches` | Ramas que despliegan en este ambiente. |
-| `requireApproval` | Si es `true`, pide aprobación manual. |
-| `approvers` | Usuarios o grupos que pueden aprobar. Vacío permite a cualquiera. |
-| `vars` | Variables del bundle. |
-| `jobs` | Jobs del bundle que se ejecutan tras desplegar. |
+| `serviceAccount` | Identificador de la cuenta de servicio. Puede ir vacío. |
+
+### `serviceAccount`
+
+Es el nombre con el que se buscan las credenciales en el Key Vault de `azure.json`: `<serviceAccount>-client-id` y `<serviceAccount>-client-secret`. No escribas el secreto en este campo.
+
+- Admite letras, números y `-`, `_`, `.` y `@`, hasta 113 caracteres.
+- En los nombres de los secretos, `_`, `.` y `@` se cambian por `-`. Por ejemplo, `svc_qa` busca `svc-qa-client-id`.
+- Si está vacío, se usa `databricks-<ambiente>`, por ejemplo `databricks-qa-client-id`.
