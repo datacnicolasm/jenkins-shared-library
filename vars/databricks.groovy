@@ -200,5 +200,197 @@ def configContainerConnection(String host, String token) {
 }
 
 def getScripts() {
-    
+    try {
+        log.info("Descargando scripts de Databricks")
+        def artifactPath = "Databricks/scripts/scripts.zip"
+        def targetFolderScripts = "Databricks"
+
+        artifactory.downloadSpecificArtifact(
+            patterns: artifactPath,
+            target: "${targetFolderScripts}/"
+        )
+
+        unzip zipFile: artifactPath, dir: targetFolderScripts
+        sh """
+            chmod a+x -R ./${targetFolderScripts}/
+        """
+    } catch (Exception e) {
+        log.error("Error al descargar o descomprimir los scripts de Databricks: ${e.message}")
+        throw e
+    }    
 }
+
+def buildDatabricksWorkspace() {
+    if (CONF_COMPONENTS_EXCLUDE_LIST == '' || !CONF_COMPONENTS_EXCLUDE_LIST.contains('WORKSPACE')) {
+        log.info("Get Databricks Workspaces")
+
+        // Incluye la carpeta junto con su contenido en el zip
+        zip zipFile: "${CONF_FOLDER_DATABRICKS_FILES}/${CONF_ROOT_ARTIFACT}.zip", dir: '.', glob: "${CONF_ROOT_ARTIFACT}/**/*"
+    } else {
+        log.info2("Excluyendo generación de workspace de Databricks")
+    }
+}
+
+def deployDatabricksWorkspace() {
+    try{
+        if (CONF_COMPONENTS_EXCLUDE_LIST == '' || !CONF_COMPONENTS_EXCLUDE_LIST.contains('WORKSPACE')) {
+            log.info("Deploying Databricks Workspaces")    
+            unzip zipFile: "${CONF_FOLDER_DATABRICKS_FILES}/${CONF_ROOT_ARTIFACT}.zip", dir: 'app'
+
+            sh """
+                export DATABRICKS_CONFIG_FILE=${databricksCfg}
+                databricks workspace import-dir ${WORKSPACE}/app/ ${CONF_FOLDER_DESTINATION_NAME} --overwrite
+            """
+        } else {
+            log.info2("Excluyendo despliegue de workspace de Databricks")
+        }
+    } catch () {
+        log.error("Error al desplegar workspace de Databricks: ${e.message}")
+        throw e
+    }
+}
+
+def buildDatabricksDashboards() {
+    if (CONF_COMPONENTS_EXCLUDE_LIST == '' || !CONF_COMPONENTS_EXCLUDE_LIST.contains('DASHBOARDS')) {
+        log.info("Get Databricks Dashboards")
+        pipelineUtil.withSecretEnv(
+            [
+                [var: 'DATABRICKS_ORIGIN_TOKEN', password: "${originEnvironmentToken}"]
+            ]
+        ) {
+            sh """
+                export DATABRICKS_HOST='${databricksOriginDetails.host}'
+                export DATABRICKS_ORIGIN_TOKEN='${DATABRICKS_ORIGIN_TOKEN}'
+
+                pwsh -Command './${scriptsFolder}/dashboards/DatabricksBuildDashboard.ps1'
+            """
+        }
+
+        log.info("Check if dashboards.json exists")
+        if (fileExists("${env.WORKSPACE}/dashboards.json")) {
+            log.succ("El archivo dashboards.json existe.")
+            sh "mv dashboards.json ${CONF_FOLDER_DATABRICKS_FILES}/" 
+        } else {
+            log.warn("El archivo dashboards.json no existe.")
+        }
+    } else {
+        log.info2("Excluyendo generación de dashboards de Databricks")
+    }
+}
+
+def deployDatabricksDashboards() {
+    try {
+        if (CONF_COMPONENTS_EXCLUDE_LIST == '' || !CONF_COMPONENTS_EXCLUDE_LIST.contains('DASHBOARDS')) {
+            log.info("Deploy Dashboards - [[Deploy Dashboards]]")
+            pipelineUtil.withSecretEnv(
+                [
+                    [var: 'DATABRICKS_DESTINATION_TOKEN', password: "${targetEnvironmentToken}"]
+                ]
+            ) {
+                sh """
+                    export DEPLOY_DATABRICKS_HOST='${databricksTargetDetails.host}'
+                    export DATABRICKS_DESTINATION_TOKEN='${DATABRICKS_DESTINATION_TOKEN}'
+
+                    pwsh -Command './${scriptsFolder}/dashboards/DatabricksDeployDashboards.ps1' -FilePathResources '${WORKSPACE}/${CONF_FOLDER_DATABRICKS_FILES}'
+                """
+            }
+        } else {
+            log.info2("Excluyendo despliegue de dashboards de Databricks")
+        }
+    } catch (Exception e) {
+        log.error("Error al desplegar dashboards de Databricks: ${e.message}")
+        throw e
+    }
+}
+
+def buildDatabricksClusters() {
+    if (CONF_COMPONENTS_EXCLUDE_LIST == '' || !CONF_COMPONENTS_EXCLUDE_LIST.contains('CLUSTERS')) {
+        log.info("Get Databricks Clusters")
+        pipelineUtil.withSecretEnv(
+            [
+                [var: 'DATABRICKS_ORIGIN_TOKEN', password: "${originEnvironmentToken}"]
+            ]
+        ){
+            sh """
+                export DATABRICKS_HOST='${databricksOriginDetails.host}'
+                export DATABRICKS_ORIGIN_TOKEN='${DATABRICKS_ORIGIN_TOKEN}'
+                export ORIGIN_DATABRICKS_CLUSTERS_LIST_TO_DEPLOY='${ORIGIN_DATABRICKS_CLUSTERS_LIST_TO_DEPLOY}'
+                export ORIGIN_DATABRICKS_CLUSTERS_RENAME_JSON='${ORIGIN_DATABRICKS_CLUSTERS_RENAME_JSON}'
+                export ORIGIN_DATABRICKS_CLUSTERS_TAGS_JSON='${ORIGIN_DATABRICKS_CLUSTERS_TAGS_JSON}'
+                export ORIGIN_DATABRICKS_CLUSTERS_POLICIES_MAX_WORKERS='${ORIGIN_DATABRICKS_CLUSTERS_POLICIES_MAX_WORKERS}'
+                export ORIGIN_DATABRICKS_CLUSTERS_POLICIES_DO_NOT_ALLOW_PHOTON='${ORIGIN_DATABRICKS_CLUSTERS_POLICIES_DO_NOT_ALLOW_PHOTON}'
+                export ORIGIN_DATABRICKS_CLUSTERS_POLICIES_MAXIMUM_AMOUNT_OF_CPUS='${ORIGIN_DATABRICKS_CLUSTERS_POLICIES_MAXIMUM_AMOUNT_OF_CPUS}'
+                export ORIGIN_DATABRICKS_CLUSTERS_POLICIES_SERIES_OF_PERMITTED_MACHINES='${ORIGIN_DATABRICKS_CLUSTERS_POLICIES_SERIES_OF_PERMITTED_MACHINES}'
+                export ORIGIN_DATABRICKS_CLUSTERS_POLICIES_VALIDATE_AUTO_END_AT_ZERO='${ORIGIN_DATABRICKS_CLUSTERS_POLICIES_VALIDATE_AUTO_END_AT_ZERO}'
+                export ORIGIN_DATABRICKS_CLUSTERS_PERMISSION='${ORIGIN_DATABRICKS_CLUSTERS_PERMISSION}'
+
+                pwsh -Command './${scriptsFolder}/clusters/DatabricksBuildClusters.ps1'
+            """
+        }
+
+        log.info("Check if cluster_policies.json exists")
+        def files = ["cluster_policies.json","libraries.json","cluster_permissions.json","clusters.json"]
+
+        files.each { file ->
+            if (fileExists("${env.WORKSPACE}/${file}")) {
+                log.succ("El archivo ${file} existe.")
+                sh "mv ${file} ${CONF_FOLDER_DATABRICKS_FILES}/"
+            } else {
+                log.warn("El archivo ${file} no existe.")   
+            }
+        }
+    } else {
+        log.info2("Excluyendo generacion de clusters de Databricks")
+    }
+}
+
+def deployDatabricksClusters() {
+    try {
+        if (CONF_COMPONENTS_EXCLUDE_LIST == '' || !CONF_COMPONENTS_EXCLUDE_LIST.contains('CLUSTERS')) {
+            log.info("Deploy Clusters - [[Deploy Clusters]]")
+            pipelineUtil.withSecretEnv(
+                [
+                    [var: 'DATABRICKS_DESTINATION_TOKEN', password: "${targetEnvironmentToken}"]
+                ]
+            ) {
+                sh """
+                export DEPLOY_DATABRICKS_HOST='${databricksTargetDetails.host}'
+                export DATABRICKS_DESTINATION_TOKEN='${DATABRICKS_DESTINATION_TOKEN}'
+
+                pwsh -Command './${scriptsFolder}/clusters/DatabricksDeployClusters.ps1' -FilePathResources '${WORKSPACE}/${CONF_FOLDER_DATABRICKS_FILES}'
+                """
+            }
+        } else {}
+    } catch (Exception e) {
+        
+        throw e
+    }
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
