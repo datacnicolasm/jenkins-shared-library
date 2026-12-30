@@ -1,0 +1,8 @@
+@Library('databricks-shared-library@main') _
+
+// Environments, branches and approvals come from resources/databricks.json.
+databricks.pipeline(
+    agent      : 'databricks',
+    bundleDir  : '.',
+    testCommand: 'python3 -m pytest -q'
+)

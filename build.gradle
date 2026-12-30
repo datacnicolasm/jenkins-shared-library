@@ -1,0 +1,55 @@
+plugins {
+    id 'groovy'
+}
+
+repositories {
+    mavenCentral()
+    maven {
+        url = 'https://repo.jenkins-ci.org/public/'
+    }
+}
+
+// Jenkins runs shared libraries on Groovy 2.4, so the tests use the same runtime.
+dependencies {
+    implementation 'org.codehaus.groovy:groovy-all:2.4.21'
+    implementation('com.cloudbees:groovy-cps:4407.v05c0cb_8fb_827') {
+        transitive = false
+    }
+
+    testImplementation('com.lesfurets:jenkins-pipeline-unit:1.32') {
+        exclude group: 'org.codehaus.groovy'
+    }
+    testImplementation('org.spockframework:spock-core:1.3-groovy-2.4') {
+        exclude group: 'org.codehaus.groovy'
+    }
+    testImplementation 'junit:junit:4.13.2'
+    // Needed to run the library under the real CPS transformation.
+    ['org.kohsuke:groovy-sandbox:1.34.1', 'com.cloudbees:groovy-cps-dgm-builder:4407.v05c0cb_8fb_827'].each {
+        testRuntimeOnly(it) { transitive = false }
+    }
+    testRuntimeOnly 'org.junit.vintage:junit-vintage-engine:5.13.4'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.13.4'
+}
+
+sourceSets {
+    main {
+        groovy { srcDirs = ['src'] }
+        resources { srcDirs = ['resources'] }
+    }
+    test {
+        groovy { srcDirs = ['test'] }
+        resources { srcDirs = [] }
+    }
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
+    // JenkinsPipelineUnit loads vars/ and resources/ from disk at runtime.
+    inputs.dir('vars')
+    inputs.dir('resources')
+    inputs.dir('docs/examples')
+    testLogging {
+        events 'failed', 'skipped'
+        exceptionFormat = 'full'
+    }
+}
