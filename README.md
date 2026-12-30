@@ -1,89 +1,77 @@
 # jenkins-shared-library
 
-Librería compartida de Jenkins, escrita en Groovy, para CI/CD en **Azure Databricks**.
+Librería compartida de Jenkins, escrita en Groovy, para promover componentes entre ambientes de **Azure Databricks**.
 
-La idea central es separar tres cosas:
+El proyecto se reconstruyó alrededor de `vars/databricks.groovy`, `scripts/` y `resources/databricks.json`. Esos archivos se conservan sin cambios. Las demás piezas se dedujeron de lo que ellos necesitan.
 
-- **`src/org/company/`**: código genérico que sirve para cualquier tecnología (autenticación en Azure y Azure Key Vault).
-- **`vars/databricks.groovy`**: toda la lógica de Databricks, en un único archivo.
-- **`resources/`**: la configuración en JSON. Las entradas `develop`, `release` y `main` corresponden a los ambientes `dev`, `qa` y `prod`.
+> **Estado:** a `vars/databricks.groovy` le faltan partes y tiene errores conocidos, así que todavía no se puede ejecutar en un Jenkins real. Consulta [Pendientes y seguridad](docs/pendientes.md).
 
 ## Estructura
 
 ```text
-├── src/org/company/
-│   ├── AzureAuth.groovy     Autenticación con un service principal de Azure
-│   ├── KeyVault.groovy      Lectura de secretos de Azure Key Vault
-│   ├── Config.groovy        Carga de JSON y validación de valores
-│   └── Shell.groovy         Ejecución segura de comandos
+├── src/org/porvenir/
+│   ├── azure/AzureService.groovy   Inicio de sesión en Azure y lectura de Key Vault
+│   ├── pipelineUtility.groovy      Variables de entorno enmascaradas
+│   ├── Environment.groovy          Traducción de rama a ambiente
+│   ├── PullRequestValues.groovy    Lectura de valores del cuerpo del pull request
+│   ├── Config.groovy               Carga de JSON y validación de valores
+│   └── Shell.groovy                Ejecución de comandos sin traza
 ├── vars/
-│   └── databricks.groovy    Bundles, jobs, workspace y pipeline completo
+│   ├── databricks.groovy           Lógica de Databricks (incompleta)
+│   ├── log.groovy                  Mensajes y errores
+│   ├── environment.groovy          Define env.environment y env.branch
+│   └── getValuesFromPR.groovy      Devuelve un valor del pull request
 ├── resources/
-│   ├── azure.json           Tenant, credencial de Jenkins y Key Vault
-│   └── databricks.json      Workspace y cuenta de servicio por rama
-├── docs/                    Documentación y ejemplos de Jenkinsfile
-└── test/org/company/        Pruebas unitarias
+│   ├── azure.json                  Cuentas de Azure y alias de Key Vault
+│   ├── databricks.json             Workspace y serviceAccount por ambiente
+│   ├── pipeline.json               Ramas por ambiente y origen del cuerpo del PR
+│   └── databricks-scripts.json     Contrato de los scripts de PowerShell
+├── scripts/                        Scripts de PowerShell por componente
+├── docs/                           Documentación y ejemplos
+└── test/                           Pruebas
 ```
 
-## Cómo funciona una llamada
+## Cómo funciona
 
-Cuando un `Jenkinsfile` ejecuta `databricks.deploy('dev')`:
+1. `environment()` calcula `env.environment` y `env.branch`.
+2. `databricks.init()` lee `Jenkinsfile.yaml`, obtiene de Key Vault los tokens de origen y destino, carga `databricks.json` y toma los parámetros del pull request.
+3. `databricksOriginConnection()` y `databricksDestinationConnection()` escriben `.databrickscfg`.
+4. Los pasos que faltan deberían copiar los scripts y ejecutar, por componente, un script de construcción contra el origen y uno de despliegue contra el destino.
 
-1. `databricks.groovy` lee la entrada `databricks.develop` de `resources/databricks.json`.
-2. `AzureAuth` toma el service principal guardado en Jenkins y pide un token a Azure.
-3. `KeyVault` usa ese token para leer las credenciales de la cuenta de servicio (`serviceAccount`).
-4. `databricks.groovy` ejecuta `databricks bundle deploy --target dev`.
-5. `KeyVault` borra los secretos temporales.
+| Rama | Ambiente | Origen del token | Destino |
+| --- | --- | --- | --- |
+| `develop` | `dev` | `develop` | `develop` |
+| `release` | `qa` | `develop` | `release` |
+| `main` | `prod` | `release` | `main` |
 
-## Inicio rápido
-
-1. Completa `resources/azure.json` y `resources/databricks.json` con tus valores.
-2. Prepara Jenkins siguiendo la [guía de configuración](docs/configuracion-jenkins.md).
-3. Define los targets `dev`, `qa` y `prod` en `databricks.yml`.
-4. Añade este `Jenkinsfile` al repositorio de tu bundle:
+## Uso previsto
 
 ```groovy
 @Library('databricks-shared-library@main') _
 
-databricks.pipeline()
-```
-
-Cada rama despliega en un solo ambiente:
-
-| Rama | Ambiente |
-| --- | --- |
-| `develop` | `dev` |
-| `release` y `release/*` | `qa` |
-| `main` | `prod`, con aprobación manual previa |
-
-Las demás ramas y los pull requests solo validan `dev`.
-
-También puedes llamar a cada operación por separado:
-
-```groovy
-@Library('databricks-shared-library@main') _
-
-node {
+node('kubernetes-azcli') {   // Agente con un contenedor 'azcli'
     checkout scm
-    databricks.validate('dev')
-    databricks.deploy('dev')
-    databricks.runBundleJob('dev', 'example_smoke_test')
+    environment()
+    databricks.init()
 }
 ```
 
 ## Documentación
 
-- [Arquitectura y seguridad](docs/arquitectura.md): empieza aquí para entender el diseño.
-- [Configuración de Jenkins, plugins y credenciales](docs/configuracion-jenkins.md)
-- [Referencia de métodos y configuración](docs/referencia.md)
-- Ejemplos: [pipeline completo](docs/examples/Jenkinsfile) y [pipeline personalizado](docs/examples/Jenkinsfile.custom)
+- [Arquitectura](docs/arquitectura.md)
+- [Configuración de Jenkins](docs/configuracion-jenkins.md)
+- [Referencia](docs/referencia.md)
+- [Scripts de PowerShell](docs/scripts.md)
+- [Pendientes y seguridad](docs/pendientes.md)
+- Ejemplos: [Jenkinsfile](docs/examples/Jenkinsfile), [Jenkinsfile.yaml](docs/examples/Jenkinsfile.yaml) y [cuerpo del pull request](docs/examples/pull-request-body.md)
 
 ## Pruebas
 
-Necesitas JDK 21, `sh` y `jq`. Si cambias los valores de `resources/azure.json`, actualiza también `AzureSpec`.
+Necesitas JDK 21 y `sh`. Con PowerShell 7 (`pwsh`) también se ejecutan los scripts contra una API simulada.
 
 ```bash
 ./gradlew test
+./gradlew knownIssues --quiet   # Lista los errores conocidos que siguen presentes
 ```
 
 Las pruebas no se conectan a Azure ni a Databricks. El informe queda en `build/reports/tests/test/index.html`.

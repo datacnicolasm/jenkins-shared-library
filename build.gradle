@@ -47,9 +47,18 @@ tasks.named('test') {
     // JenkinsPipelineUnit loads vars/ and resources/ from disk at runtime.
     inputs.dir('vars')
     inputs.dir('resources')
+    inputs.dir('scripts')
+    inputs.dir('test/powershell')
     inputs.dir('docs/examples')
     testLogging {
         events 'failed', 'skipped'
         exceptionFormat = 'full'
     }
+}
+
+// Reports known defects in vars/databricks.groovy as warnings without failing the build.
+tasks.register('knownIssues', JavaExec) {
+    group = 'verification'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'org.porvenir.KnownIssues'
 }

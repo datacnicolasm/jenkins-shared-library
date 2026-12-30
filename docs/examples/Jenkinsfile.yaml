@@ -1,0 +1,2 @@
+# Carpeta de destino en el workspace de Databricks. Debe empezar por /Live/.
+FOLDER_DESTINATION_PROJECT: /Live/mi-proyecto

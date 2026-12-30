@@ -1,0 +1,8 @@
+{
+  "environments": {
+    "develop": { "name": "dev", "branches": ["develop"] },
+    "release": { "name": "qa", "branches": ["release"] },
+    "main": { "name": "prod", "branches": ["main"] }
+  },
+  "pullRequestBodyVariables": ["PR_BODY", "ghprbPullRequestLongDescription"]
+}
