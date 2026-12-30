@@ -1,4 +1,5 @@
 {
   "tenantId": "00000000-0000-0000-0000-000000000000",
-  "credentialsId": "azure-service-principal"
+  "credentialsId": "azure-service-principal",
+  "keyVault": "kv-example"
 }

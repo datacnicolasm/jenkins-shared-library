@@ -15,6 +15,11 @@ class KeyVault implements Serializable {
         this.auth = new AzureAuth(steps)
     }
 
+    /** Returns the Key Vault name configured as 'keyVault' in resources/azure.json. */
+    String defaultVault() {
+        return Config.load(steps, 'azure').keyVault
+    }
+
     /**
      * Makes secrets available as environment variables to every Shell command
      * inside the block. Example: withSecrets('my-vault', [API_KEY: 'api-key']) { ... }

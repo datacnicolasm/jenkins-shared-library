@@ -1,41 +1,98 @@
 package org.company
 
+import spock.lang.Shared
 import spock.lang.Unroll
 
 class DatabricksSpec extends PipelineSpec {
 
-    static final String DEV = "--target dev '--var=\"catalog=example_dev\"'"
+    static final String DEV = '--target dev'
 
-    def "config defines dev, qa and prod"() {
-        given:
-        def config = Config.parse(new File('resources/databricks.json').text)
+    // Expected values come from the real files.
+    @Shared Map config = Config.parse(new File('resources/databricks.json').text).databricks
+    @Shared Map azure = Config.parse(new File('resources/azure.json').text)
 
+    def "config defines develop, release and main"() {
         expect:
-        config.promotionOrder == ['dev', 'qa', 'prod']
-        config.environments.keySet() == ['dev', 'qa', 'prod'] as Set
+        config.keySet() == ['develop', 'release', 'main'] as Set
+        config.values().every { it.containsKey('host') && it.containsKey('serviceAccount') }
     }
 
-    def "uses the host and Key Vault of the chosen environment"() {
+    @Unroll
+    def "#environment uses the settings of databricks.#key"() {
         when:
-        run("databricks.deploy('qa')")
+        run("databricks.deploy('${environment}')")
 
         then:
-        trace.contains('vault kv-example-qa')
-        envVars.contains('DATABRICKS_HOST=https://adb-2222222222222222.2.azuredatabricks.net')
+        trace.contains("vault ${azure.keyVault}".toString())
+        envVars.contains("DATABRICKS_HOST=${config[key].host}".toString())
         envVars.contains('DATABRICKS_AUTH_TYPE=azure-client-secret')
-        envVars.contains('ARM_TENANT_ID=00000000-0000-0000-0000-000000000000')
-        commands == ["--target qa '--var=\"catalog=example_qa\"'".replace('--target', 'bundle deploy --target')]
+        envVars.contains("ARM_TENANT_ID=${azure.tenantId}".toString())
+        secretNames.size() == 2
+        commands == ["bundle deploy --target ${environment}".toString()]
+
+        where:
+        environment | key
+        'dev'       | 'develop'
+        'qa'        | 'release'
+        'prod'      | 'main'
     }
 
     def "changes in the JSON config change the behavior"() {
         given:
-        resources['databricks.json'] = new File('resources/databricks.json').text.replace('kv-example-dev', 'kv-other')
+        override('develop', [host: 'https://adb-1.1.azuredatabricks.net', serviceAccount: 'svc-other'])
 
         when:
         run("databricks.validate('dev')")
 
         then:
-        trace.contains('vault kv-other')
+        envVars.contains('DATABRICKS_HOST=https://adb-1.1.azuredatabricks.net')
+        secretNames == ['svc-other-client-id', 'svc-other-client-secret']
+    }
+
+    @Unroll
+    def "serviceAccount '#account' reads the secrets of #prefix"() {
+        given:
+        override('release', [serviceAccount: account])
+
+        when:
+        run("databricks.validate('qa')")
+
+        then:
+        secretNames == ["${prefix}-client-id".toString(), "${prefix}-client-secret".toString()]
+
+        where:
+        account           || prefix
+        ''                || 'databricks-qa'
+        'svc-qa'          || 'svc-qa'
+        'svc_qa@corp.com' || 'svc-qa-corp-com'
+    }
+
+    @Unroll
+    def "rejects invalid config #changes before authenticating"() {
+        given:
+        override('develop', changes)
+
+        when:
+        run("databricks.deploy('dev')")
+
+        then:
+        thrown(IllegalArgumentException)
+        trace.isEmpty()
+
+        where:
+        changes << [[host: 'https://evil.example.com'], [serviceAccount: '../x']]
+    }
+
+    def "fails when an entry is missing"() {
+        given:
+        resources['databricks.json'] = '{"databricks": {}}'
+
+        when:
+        run("databricks.deploy('dev')")
+
+        then:
+        thrown(IllegalStateException)
+        trace.isEmpty()
     }
 
     @Unroll
@@ -131,37 +188,53 @@ class DatabricksSpec extends PipelineSpec {
         call << ["deploy('test')", "runBundleJob('dev', 'x; rm')", "runJob('dev', 'abc')",
                  "importDir('dev', 'nb', 'relative')", "importDir('dev', 'nb', '/a/../b')",
                  "syncRepo('dev', 'https://u:p@github.com/a/b', '/Repos/b', 'main')",
-                 "pipeline(unknown: 1)"]
+                 "pipeline(unknown: 1)", "pipeline(jobs: ['x; rm'])"]
     }
 
-    def "rejects hosts outside Azure Databricks"() {
+    @Unroll
+    def "#branch only deploys #environment"() {
         given:
-        resources['databricks.json'] = new File('resources/databricks.json').text
-            .replace('adb-1111111111111111.1.azuredatabricks.net', 'evil.example.com')
+        jenkins.addEnvVar('BRANCH_NAME', branch)
 
         when:
-        run("databricks.deploy('dev')")
+        run('databricks.pipeline()')
 
         then:
-        thrown(IllegalArgumentException)
-        trace.isEmpty()
+        stages == ['Checkout', "Validate ${environment}", "Deploy ${environment}"]*.toString()
+        inputs.isEmpty()
+
+        where:
+        branch          || environment
+        'develop'       || 'dev'
+        'release'       || 'qa'
+        'release/1.2.0' || 'qa'
     }
 
-    def "main promotes through dev, qa and prod"() {
+    def "main deploys prod after approval"() {
         given:
         jenkins.addEnvVar('BRANCH_NAME', 'main')
 
         when:
-        run("databricks.pipeline(agent: 'linux', bundleDir: 'bundle', testCommand: 'make test')")
+        run("databricks.pipeline(agent: 'linux', bundleDir: 'bundle', testCommand: 'make test', " +
+            "approvers: 'release-managers', jobs: ['smoke'])")
 
         then:
-        stages == ['Checkout', 'Test',
-                   'Validate dev', 'Deploy dev', 'Run jobs dev',
-                   'Validate qa', 'Deploy qa', 'Run jobs qa',
-                   'Validate prod', 'Approve prod', 'Deploy prod', 'Run jobs prod']
+        stages == ['Checkout', 'Test', 'Validate prod', 'Approve prod', 'Deploy prod', 'Run jobs prod']
+        commands.last() == 'bundle run smoke --target prod'
         inputs[0].submitter == 'release-managers'
         trace.contains('dir bundle')
         trace.last() == 'deleteDir'
+    }
+
+    def "GIT_BRANCH is used when BRANCH_NAME is missing"() {
+        given:
+        jenkins.addEnvVar('GIT_BRANCH', 'origin/release/2.0')
+
+        when:
+        run('databricks.pipeline()')
+
+        then:
+        stages.last() == 'Deploy qa'
     }
 
     def "CLI calls are authenticated; tests and approval are not"() {
@@ -182,18 +255,8 @@ class DatabricksSpec extends PipelineSpec {
         trace.contains('input')
     }
 
-    def "develop only deploys dev"() {
-        given:
-        jenkins.addEnvVar('BRANCH_NAME', 'develop')
-
-        when:
-        run('databricks.pipeline()')
-
-        then:
-        stages == ['Checkout', 'Validate dev', 'Deploy dev', 'Run jobs dev']
-    }
-
-    def "other branches and pull requests only validate"() {
+    @Unroll
+    def "#branch with change #change only validates"() {
         given:
         jenkins.addEnvVar('BRANCH_NAME', branch)
         if (change) jenkins.addEnvVar('CHANGE_ID', change)
@@ -205,9 +268,13 @@ class DatabricksSpec extends PipelineSpec {
         stages == ['Checkout', 'Validate dev']
 
         where:
-        branch      | change
-        'feature/x' | null
-        'main'      | '17'
+        branch          | change
+        'feature/x'     | null
+        'releases'      | null
+        'release/'      | null
+        'feature/main'  | null
+        'main'          | '17'
+        'release/1.0'   | '18'
     }
 
     def "an old CLI fails and the workspace is cleaned"() {
@@ -231,5 +298,12 @@ class DatabricksSpec extends PipelineSpec {
 
         then:
         stages.last() == 'Run jobs prod'
+    }
+
+    /** Replaces some fields of one entry of databricks.json, in memory only. */
+    private void override(String key, Map changes) {
+        Map copy = Config.parse(new File('resources/databricks.json').text)
+        copy.databricks[key].putAll(changes)
+        resources['databricks.json'] = Config.toJson(copy)
     }
 }
